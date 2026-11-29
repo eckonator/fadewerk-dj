@@ -2,8 +2,8 @@
 //! Rahmen ziehen in Titellisten: mit gedrückter Maus über mehrere Titel ziehen markiert sie. Am oberen oder
 //! unteren Rand scrollt die Liste mit, je weiter der Zeiger darüber hinaus ist, desto schneller.
 //!
-//! Beginnt das Ziehen auf einer markierten Zeile, bleibt es Drag & Drop (Nutzerwahl); auf einer nicht
-//! markierten wird es ein Rahmen. Gemerkt wird nur die Zeile, an der es begann, und die unter dem Zeiger:
+//! Rahmen mit ⌘ (Mac) bzw. Strg + Ziehen auf einer Zeile (Nutzerwahl 2026-11-30; Strg+Klick ist auf dem Mac ein
+//! Rechtsklick, darum dort ⌘), ohne Taste bleibt es Drag & Drop. Im leeren Bereich unter den Titeln geht es ohne Taste. Gemerkt wird nur die Zeile, an der es begann, und die unter dem Zeiger:
 //! markiert ist alles dazwischen, auch was beim Scrollen gerade nicht zu sehen ist.
 
 use eframe::egui::{self, Rect, pos2, vec2};
