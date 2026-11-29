@@ -203,6 +203,120 @@ impl FadeWerkDjApp {
         self.notify(text, now);
     }
 
+    /// Kiste als M3U8, CSV oder Kisten-Datei speichern (Speicherort wählt der Nutzer).
+    pub(super) fn export_saved(&mut self, id: &str, format: crate::history::ExportFormat, now: f64) {
+        use crate::history::ExportFormat;
+        let Some(l) = self.saved.list(id) else { return };
+        let sep = if i18n::lang() == i18n::Lang::De { ';' } else { ',' };
+        let headers = [tr("Nr."), tr("Uhrzeit"), tr("Interpret"), tr("Titel"), tr("Album"), tr("Länge"), tr("Player"), tr("Datei")];
+        let text = crate::crate_io::export_text(l, format, sep, headers);
+        let filter = match format {
+            ExportFormat::M3u => tr("Playlist"),
+            ExportFormat::Csv => tr("Tabelle"),
+            ExportFormat::Json => tr("FadeWerk-DJ-Kiste"),
+        };
+        let ext = format.extension();
+        let stem = crate::crate_io::file_stem(&crate::browser::saved::list_label(l));
+        let Some(file) = rfd::FileDialog::new().set_title(tr("Kiste exportieren")).set_file_name(format!("{stem}.{ext}")).add_filter(filter, &[ext]).save_file() else {
+            return;
+        };
+        match std::fs::write(&file, text) {
+            Ok(()) => self.notify(trf("Exportiert: {}", &[&file.file_name().unwrap_or_default().to_string_lossy()]), now),
+            Err(e) => self.notify(trf("Export fehlgeschlagen: {}", &[&e]), now),
+        }
+    }
+
+    /// Titel der Kiste samt Playlist in einen neuen Ordner kopieren (Zielort wählt der Nutzer), im Hintergrund.
+    pub(super) fn export_saved_files(&mut self, id: &str, now: f64) {
+        if self.crate_copy.is_some() {
+            return;
+        }
+        let Some(l) = self.saved.list(id) else { return };
+        let mut list = l.clone();
+        list.name = crate::browser::saved::list_label(l);
+        let Some(parent) = rfd::FileDialog::new().set_title(tr("Ordner für den Export wählen (etwa ein USB-Stick)")).pick_folder() else { return };
+        let ctx = self.repaint_ctx.clone();
+        let name = list.name.clone();
+        self.crate_copy = Some((crate::crate_io::export_with_files(list, parent, move || ctx.request_repaint()), name.clone()));
+        self.notify(trf("„{}“: Kopieren beginnt …", &[&name]), now);
+    }
+
+    /// Kisten aus Dateien importieren (mehrere auf einmal), im Hintergrund.
+    pub(super) fn import_saved(&mut self, folder: Option<String>) {
+        if self.crate_import.is_some() {
+            return;
+        }
+        let Some(files) = rfd::FileDialog::new()
+            .set_title(tr("Kisten importieren"))
+            .add_filter(tr("Kiste oder Playlist"), &["json", "m3u", "m3u8"])
+            .pick_files()
+        else {
+            return;
+        };
+        let ctx = self.repaint_ctx.clone();
+        self.crate_import = Some((crate::crate_io::import_in_background(files, self.music_roots(), move || ctx.request_repaint()), folder));
+    }
+
+    /// Ergebnisse von Import und Export mit Musikdateien abholen.
+    pub(super) fn poll_crate_io(&mut self, now: f64) {
+        if let Some((rx, folder)) = &self.crate_import
+            && let Ok(results) = rx.try_recv()
+        {
+            let folder = folder.clone();
+            self.crate_import = None;
+            let mut last = None;
+            let mut lines = Vec::new();
+            for r in results {
+                match r {
+                    Ok(imp) => {
+                        let n = imp.entries.len();
+                        let id = self.saved.new_list_with(folder.as_deref(), &imp.name, imp.set, imp.entries);
+                        if !imp.note.is_empty() {
+                            self.saved.set_note(&id, &imp.note);
+                        }
+                        let mut line = trf("„{}“ importiert: {} Titel", &[&imp.name, &n]);
+                        if imp.found > 0 {
+                            line.push_str(&trf(" ({} wiedergefunden)", &[&imp.found]));
+                        }
+                        if imp.missing > 0 {
+                            line.push_str(&trf(", {} fehlen", &[&imp.missing]));
+                        }
+                        lines.push(line);
+                        last = Some(id);
+                    }
+                    Err((file, e)) => {
+                        log::warn!("Kiste {} nicht importiert: {e}", file.display());
+                        lines.push(trf("{}: nicht lesbar ({})", &[&file.file_name().unwrap_or_default().to_string_lossy(), &e]));
+                    }
+                }
+            }
+            if let Some(id) = last {
+                self.reveal_saved(&id, None);
+            }
+            self.notify(lines.join(" · "), now);
+        }
+        while let Some((rx, name)) = &self.crate_copy {
+            let Ok(ev) = rx.try_recv() else { break };
+            let name = name.clone();
+            match ev {
+                crate::crate_io::CopyEvent::Progress { done, total } => self.notify(trf("„{}“: {} von {} Titeln kopiert …", &[&name, &done, &total]), now),
+                crate::crate_io::CopyEvent::Done(result) => {
+                    self.crate_copy = None;
+                    match result {
+                        Ok(r) => {
+                            let mut text = trf("„{}“ exportiert: {} Titel nach {}", &[&name, &r.copied, &r.dir.display()]);
+                            if r.missing > 0 {
+                                text.push_str(&trf(" ({} fehlten)", &[&r.missing]));
+                            }
+                            self.notify(text, now);
+                        }
+                        Err(e) => self.notify(trf("Export fehlgeschlagen: {}", &[&e]), now),
+                    }
+                }
+            }
+        }
+    }
+
     /// Eintrag mit den bekannten Angaben, damit die Playlist auch ohne Datei lesbar bleibt.
     pub(super) fn saved_entry(&self, path: PathBuf) -> Entry {
         let meta = self.metas.get(&path).cloned().unwrap_or_else(|| TrackMeta::from_filename(&path));

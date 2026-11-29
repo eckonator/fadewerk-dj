@@ -41,6 +41,7 @@ mod popularity;
 mod ratings;
 mod relocate;
 mod saved_lists;
+mod crate_io;
 mod search;
 mod selection;
 mod self_update;

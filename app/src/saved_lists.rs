@@ -583,12 +583,12 @@ fn collect_lists(nodes: &[Node], out: &mut Vec<String>) {
     }
 }
 
-fn list_json(l: &SavedList) -> String {
+pub(crate) fn list_json(l: &SavedList) -> String {
     let f = ListFile { format: LIST_FORMAT.into(), version: VERSION, name: l.name.clone(), note: l.note.clone(), set: l.set, entries: l.entries.clone() };
     serde_json::to_string_pretty(&f).unwrap_or_default()
 }
 
-fn parse_list(text: &str, id: &str) -> Result<SavedList, String> {
+pub(crate) fn parse_list(text: &str, id: &str) -> Result<SavedList, String> {
     if !text.trim_start().starts_with('{') {
         return Err("kein JSON-Objekt".into());
     }

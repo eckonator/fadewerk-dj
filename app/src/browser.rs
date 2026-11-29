@@ -96,6 +96,11 @@ pub enum BrowserAction {
     SavedNote { id: String, note: String },
     /// Alle Titel aus einer Kiste entfernen (Merkliste leeren).
     SavedClear(String),
+    /// Kiste als Datei exportieren bzw. samt Musikdateien in einen Ordner kopieren.
+    SavedExport { id: String, format: ExportFormat },
+    SavedExportFiles(String),
+    /// Kisten aus Dateien importieren, in diesen Ordner (`None` = oberste Ebene).
+    SavedImport(Option<String>),
     /// Titel in eine gespeicherte Playlist aufnehmen (`None` = in eine neue).
     SavedAddPaths { id: Option<String>, paths: Vec<PathBuf> },
     /// Historie-Tag als gespeicherte Playlist bzw. (`set`) als Set mit den Seiten von damals.
@@ -312,6 +317,8 @@ pub struct BrowserCtx<'a> {
     pub detached: bool,
     pub history: &'a History,
     pub saved: &'a SavedLists,
+    /// Ein Import oder Export von Kisten läuft gerade.
+    pub crate_busy: bool,
     /// Ein Import der Historie läuft gerade.
     pub importing: bool,
     /// Zählt jede Änderung an `metas` und `bpms`, damit die Titelliste weiß, wann sie neu filtern muss.
