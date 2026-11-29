@@ -30,6 +30,15 @@ pub(super) struct BeatPlan {
     pct: f32,
 }
 
+/// Bass-Swap im Takt: Der alte Titel in Player `deck` gibt seinen Bass im Schlag (`beat`, Sekunden des Titels) vor
+/// der Stelle `at` (ein Taktbeginn) an den neuen ab.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SwapPoint {
+    pub deck: usize,
+    pub at: f64,
+    pub beat: f64,
+}
+
 /// Warum ein Übergang nicht im Takt läuft.
 pub(super) enum BeatMiss {
     /// AUTO SYNC aus oder kein zweiter Titel: nichts zu erklären.
@@ -151,6 +160,18 @@ impl FadeWerkDjApp {
         planned
     }
 
+    /// Bass-Swap im Takt: Taktbeginn im alten Titel nahe `mid`, auf dem der neue Bass voll da sein soll. Der Wechsel
+    /// läuft im Schlag davor, darum nicht vor `start` + 1 Schlag; liegt er hinter `end`, gibt es keinen.
+    pub(super) fn swap_point(old: Segment, deck: usize, start: f64, mid: f64, end: f64) -> Option<SwapPoint> {
+        let beat = old.beat_secs();
+        let bar = 4.0 * beat;
+        let mut at = old.downbeat + ((mid - old.downbeat) / bar).round() * bar;
+        if at - beat < start {
+            at += bar;
+        }
+        (at <= end + 1e-6).then_some(SwapPoint { deck, at, beat })
+    }
+
     /// Letzter Taktbeginn im alten Titel vor `planned` (für Übergänge mit FadeWerk-Bereichen).
     pub(super) fn bar_start(old: Segment, planned: f64) -> f64 {
         old.downbeat + (old.beats_at(planned) / 4.0).floor() * 4.0 * old.beat_secs()
@@ -219,5 +240,18 @@ mod tests {
         // Sehr langsames Tempo (40 BPM, 4 Takte = 24 s): dann der letzte Taktbeginn
         let slow = Segment { bpm: 40.0, downbeat: 0.0 };
         assert!((FadeWerkDjApp::phrase_start(slow, 100.0) - 96.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn bass_swaps_on_the_bar_nearest_the_middle() {
+        // 120 BPM, Taktbeginn bei 1 s: Takte bei 1, 3, 5 …, Schlag 0,5 s
+        let seg = Segment { bpm: 120.0, downbeat: 1.0 };
+        let at = |start, mid, end| FadeWerkDjApp::swap_point(seg, 0, start, mid, end).map(|s| s.at);
+        // Mitte 14,2 s → Taktbeginn 15 s, Wechsel 14,5–15 s
+        assert_eq!(at(10.0, 14.2, 18.0), Some(15.0));
+        // Ein Takt lang: Der Taktbeginn am Anfang ist zu früh (kein Schlag davor), also der am Ende
+        assert_eq!(at(17.0, 17.9, 19.0), Some(19.0));
+        // Liegt auch der hinter dem Ende, gibt es keinen Wechsel im Takt
+        assert_eq!(at(17.0, 17.9, 18.5), None);
     }
 }

@@ -517,6 +517,7 @@ fn en(de: &str) -> Option<&'static str> {
         "MID" => "MID",
         "LOW" => "LOW",
         "Band ganz herausnehmen" => "Remove this band completely",
+        "Bass-Swap nimmt den Bass gerade heraus (Klick: ganz herausnehmen)" => "Bass swap is taking out the bass right now (click: remove completely)",
         "Beim Überblenden kommt der neue Titel ohne Bässe herein, in der Mitte tauschen die Bässe. Klingt sauberer als ein reiner Lautstärke-Fade."
             => "While fading, the new track comes in without bass; halfway through the basses swap. Sounds cleaner than a plain volume fade.",
         "Beim Titelwechsel bekommt der neue Titel das Tempo des laufenden. Haben beide ein Beatraster und liegen höchstens 6 % auseinander, blendet Auto-Fade im Takt: Beginn an einer Phrasengrenze, Einstieg auf dem Taktbeginn, Länge in ganzen Takten. Danach läuft der Pitch langsam auf 0 % zurück (0,1 % pro Sekunde)."
