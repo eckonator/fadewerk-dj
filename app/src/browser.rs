@@ -2115,6 +2115,8 @@ impl Browser {
         let mut band_anchor: Option<Rect> = None;
         let mut band_first: Option<usize> = None;
         let mut band_scrolled = false;
+        // Unterkante der letzten Zeile, falls zu sehen: darunter liegt der leere Bereich, in dem ein Rahmen auch beginnen kann
+        let mut last_bottom: Option<f32> = None;
         // Eine Zelle kennt nur ihren eigenen Ausschnitt; der ganze Sichtbereich stammt aus dem letzten Bild
         let rows_clip = self.rows_clip;
         let mut seen_clip = Rect::NOTHING;
@@ -2357,6 +2359,9 @@ impl Browser {
                         if resp.clicked() || resp.secondary_clicked() {
                             crate::keynav::focus(&resp.ctx, KeyList::Browser);
                         }
+                        if i + 1 == rows.len() {
+                            last_bottom = Some(resp.rect.bottom());
+                        }
                         if let Some(b) = band.as_mut() {
                             band_first.get_or_insert(i);
                             if i == b.anchor {
@@ -2404,6 +2409,30 @@ impl Browser {
                     });
                 });
             seen_clip = body_clip;
+            // Leerer Bereich unter der letzten Zeile: Ziehen beginnt dort einen Rahmen
+            let n = rows.len();
+            // Die Zellen kennen nur ihre Zeilen; unten endet der leere Bereich am Rand der Liste
+            let list_bottom = ui.clip_rect().bottom();
+            if let Some(top) = last_bottom.filter(|t| t.is_finite() && *t < list_bottom - 2.0) {
+                let empty = Rect::from_x_y_ranges(table_x, (top + 1.0)..=list_bottom);
+                let resp = ui.interact(empty, ui.id().with("tracks-empty"), Sense::click_and_drag());
+                if resp.drag_started() {
+                    band = Some(crate::band::Band::begin(ui.ctx(), n, empty));
+                    picked.clear();
+                    crate::keynav::focus(ui.ctx(), KeyList::Browser);
+                }
+                if resp.clicked() {
+                    picked.clear();
+                }
+                if let Some(b) = band.as_mut() {
+                    if b.anchor >= n {
+                        band_anchor = Some(empty);
+                    }
+                    if crate::band::Band::pointer_y(ui.ctx(), rows_clip).is_some_and(|y| y > top) {
+                        b.current = n;
+                    }
+                }
+            }
             if let Some(b) = &band {
                 b.paint(ui, body_clip, band_anchor, band_first.is_some_and(|f| b.anchor < f));
             }
@@ -2427,7 +2456,7 @@ impl Browser {
         });
         self.rows_clip = seen_clip;
         if let Some(b) = band {
-            self.picked.select_range(rows, b.anchor, b.current);
+            b.apply(&mut self.picked, rows);
             b.store(ui.ctx(), band_id);
         }
         if let Some(c) = sort_click {
