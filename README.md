@@ -153,9 +153,9 @@ view; otherwise in the live view. The choice is remembered.
   filters by title, artist, album, file name, folder, genre, year range and BPM range, shown as removable
   filter chips. “Whole words only” makes “Cro” find “Cro & Bausa” but not “Crosby”; duplicate copies of a
   track are hidden while searching (can be turned off).
-- Select several tracks or folders (⌘/Ctrl-click, Shift-click, or drag a frame across tracks – the list
-  scrolls along at its edge) and drag them into a playlist (start dragging on a selected track), or use the
-  right-click menu: append, play next, shuffle in, spread across A and B, show in Finder. The pre-listen and
+- Select several tracks or folders (⌘/Ctrl-click, Shift-click, or ⌘/Ctrl-drag a frame across tracks – also
+  without a key from the empty space below them; the list scrolls along at its edge) and drag them into a
+  playlist, or use the right-click menu: append, play next, shuffle in, spread across A and B, show in Finder. The pre-listen and
   A/B buttons of a row show up under the mouse.
 - Choose the track list columns (artist, album, genre, year, comment, subfolder, file name, format,
   rating, popularity, times played, BPM, key, time), drag their widths and click a header to sort. All of

@@ -658,9 +658,9 @@ pub fn show(
                 out.push(if previewing { PlaylistAction::StopPreview } else { PlaylistAction::Preview(path.clone()) });
             }
 
-            // Ziehen auf einer nicht markierten Zeile zieht einen Rahmen, auf einer markierten den Titel
+            // ⌘/Strg + Ziehen zieht einen Rahmen, sonst wird der Titel gezogen
             // (gehört er zu mehreren markierten, wandern alle mit)
-            if resp.drag_started() && !marked {
+            if resp.drag_started() && ui.input(|i| i.modifiers.command) {
                 band = Some(crate::band::Band::begin(ui.ctx(), k, rect));
                 sel.select_only(&(i, path.clone()));
                 keynav::focus(ui.ctx(), me);

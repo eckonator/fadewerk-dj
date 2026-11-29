@@ -2372,8 +2372,8 @@ impl Browser {
                                 b.current = i;
                             }
                         }
-                        // Ziehen auf einer nicht markierten Zeile zieht einen Rahmen, auf einer markierten die Titel
-                        if resp.drag_started() && !in_sel {
+                        // ⌘/Strg + Ziehen zieht einen Rahmen, sonst werden die Titel gezogen (Drag & Drop)
+                        if resp.drag_started() && resp.ctx.input(|i| i.modifiers.command) {
                             band = Some(crate::band::Band::begin(&resp.ctx, i, resp.rect));
                             picked.select_only(r);
                             crate::keynav::focus(&resp.ctx, KeyList::Browser);
