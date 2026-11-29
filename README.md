@@ -175,7 +175,8 @@ view; otherwise in the live view. The choice is remembered.
   to the day before. Name a day, remove entries, export it as M3U8, CSV or FadeWerk DJ history file, import
   such files or any M3U playlist, and “Restore” fills playlists A and B again the way the day was played.
 - **Crates**: below the history, “Crates” holds your own track lists for an evening, sorted into folders as
-  deep as you like. Drag tracks from the track list, the history or playlist A/B onto a crate (or into its
+  deep as you like. Drag tracks from the track list, the history or playlist A/B onto a crate – folders spring
+  open when you pause over them, and the tree scrolls at its edge – (or into its
   open track list, also to reorder), or right-click tracks → “Add to crate”. Fade ranges travel along. Save
   playlist A or B as a crate, or both as a **set** that remembers which track belongs to A and which to B.
   Append a crate to A or B, spread it across both, replace a playlist with it (a playing track stays), or

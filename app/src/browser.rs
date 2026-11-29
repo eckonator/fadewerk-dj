@@ -1381,6 +1381,11 @@ impl Browser {
     /// Ordnerbaum samt Historie, scrollbar.
     fn tree(&mut self, ui: &mut egui::Ui, ctx: &BrowserCtx<'_>, out: &mut Vec<BrowserAction>) {
         egui::ScrollArea::vertical().id_salt("tree").auto_shrink([false, false]).min_scrolled_height(0.0).show(ui, |ui| {
+            // Beim Ziehen (Titel, Kisten) am Rand des Baums mitscrollen, damit tiefer liegende Ordner erreichbar sind
+            let clip = ui.clip_rect();
+            if saved::dragging(ui.ctx()) && ui.ctx().pointer_latest_pos().is_some_and(|p| clip.contains(p)) {
+                crate::band::Band::autoscroll(ui, clip);
+            }
             for root in self.roots.clone() {
                 if root.offline {
                     ui.scope(|ui| {
@@ -1570,6 +1575,9 @@ impl Browser {
                     self.history_root_input(resp, ctx, out);
                     let saved = self.hist.as_ref().is_some_and(|h| !h.is_history());
                     let resp = column_item(ui, &format!("{} {}", saved::LISTS_ICON, tr("Plattenkisten")), self.hist == Some(HistView::SavedRoot), saved, true);
+                    if !saved && saved::spring(&resp) {
+                        self.hist = Some(HistView::SavedRoot);
+                    }
                     self.saved_root_input(resp, ctx, out);
                 });
                 if self.hist.as_ref().is_some_and(HistView::is_history) {
