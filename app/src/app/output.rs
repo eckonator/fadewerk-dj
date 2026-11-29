@@ -135,16 +135,28 @@ impl FadeWerkDjApp {
 
     /// Schickt geänderte EQ-Werte an die Engine. Mit Bass-Swap sind während einer Überblendung erst
     /// die Bässe des neuen Titels aus, ab der Mitte die des alten.
+    /// Bass-Swap: Wie viel Bass jeder Player gerade behält (1 = unberührt). Der neue Titel kommt ohne Bass herein,
+    /// um die Mitte der Überblendung übernimmt er ihn gleitend (gleiche Leistung, nie zwei volle Basslinien).
+    /// Ohne Takt im mittleren Viertel (`SWAP_FROM`, `SWAP_WIDTH`; zweiphasig = um den Phasenwechsel), im Takt
+    /// innerhalb des Schlags vor dem Taktbeginn nahe der Mitte (`bass_swap_at`), damit der neue Bass auf der Eins steht.
+    pub(super) fn bass_swap_levels(&self) -> [f32; 2] {
+        const SWAP_FROM: f32 = 0.375;
+        const SWAP_WIDTH: f32 = 0.25;
+        let mut levels = [1.0f32; 2];
+        let Some(f) = self.autofade.fade().filter(|f| f.is_handover() && self.bass_swap) else { return levels };
+        let t = match self.bass_swap_at.filter(|s| s.deck == f.from) {
+            Some(s) => ((self.ctl.shared.decks[f.from].position_secs() - (s.at - s.beat)) / s.beat).clamp(0.0, 1.0) as f32,
+            None => ((f.progress() - SWAP_FROM) / SWAP_WIDTH).clamp(0.0, 1.0),
+        };
+        let a = t * t * (3.0 - 2.0 * t) * std::f32::consts::FRAC_PI_2;
+        levels[f.to] = a.sin();
+        levels[f.from] = a.cos();
+        levels
+    }
+
     pub(super) fn push_eq(&mut self) {
-        let mut swap = [1.0f32; 2];
-        if self.bass_swap
-            && let Some(f) = self.autofade.fade()
-            && f.is_handover()
-        {
-            let late = f.progress() >= 0.5;
-            swap[f.to] = if late { 1.0 } else { 0.0 };
-            swap[f.from] = if late { 0.0 } else { 1.0 };
-        }
+        let swap = self.bass_swap_levels();
+        self.bass_level = swap;
         for (d, swap) in swap.into_iter().enumerate() {
             for band in 0..3 {
                 let mut gain = if self.eq_kill[d][band] { 0.0 } else { db_to_gain(self.eq_db[d][band]) };

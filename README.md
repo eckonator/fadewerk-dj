@@ -33,7 +33,8 @@ view; otherwise in the live view. The choice is remembered.
 - **Two decks, each with its own playlist**, and **auto-fade**: when the playing track reaches the fade
   time, the other deck starts and the crossfader blends over. The finished deck then loads its next track.
   Fade curve smooth, linear, sharp or drawn by hand. Optional **bass swap**: the incoming track starts
-  without bass and the basses swap halfway through the fade. Starting a deck while the other one is
+  without bass and the basses glide over around the middle of the fade (on beat-matched transitions within the
+  beat before a downbeat); the bass knobs turn along so you can see it. Starting a deck while the other one is
   stopped glides the crossfader over to it. When one playlist runs out, the other deck plays on alone.
 - **AUTO SYNC**: a deck that starts while the other one is audible takes over its tempo (also at double
   or half speed) and follows it; once it plays alone, its pitch drifts slowly back to 0 %.

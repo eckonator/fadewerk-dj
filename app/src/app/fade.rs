@@ -137,6 +137,7 @@ impl FadeWerkDjApp {
         }
         if self.autofade.fade().is_none() {
             self.fade_track = None;
+            self.bass_swap_at = None;
         }
     }
 
@@ -198,6 +199,8 @@ impl FadeWerkDjApp {
             // ebenso im Takt starten, die Phasen der Bereiche bleiben
             let pos = self.ctl.shared.decks[from].position_secs();
             let beat = self.ctl.shared.decks[from].is_playing().then(|| self.beat_plan(pos)).flatten();
+            let rate = 1.0 + self.decks[from].pitch_pct as f64 / 100.0;
+            self.bass_swap_at = None;
             if transition.split.is_none()
                 && let Some(bp) = beat
             {
@@ -205,6 +208,8 @@ impl FadeWerkDjApp {
                 let saved = std::mem::replace(&mut self.autofade.fade_secs, secs);
                 self.autofade.start(self.crossfader);
                 self.autofade.fade_secs = saved;
+                let len = secs as f64 * rate;
+                self.bass_swap_at = Self::swap_point(bp.old, from, pos, pos + len / 2.0, pos + len);
                 return;
             }
             match beat {
@@ -223,8 +228,23 @@ impl FadeWerkDjApp {
                         self.ctl.shared.decks[from].position_secs()
                     );
                     self.fade_track = (!manual).then_some((from, sp.out_start, sp.out_end));
+                    // Bass-Swap im Takt am Phasenwechsel (automatisch: Beginn des Ausblendbereichs, von Hand nach Zeit)
+                    if let Some(bp) = beat {
+                        let (mid, end) = if manual {
+                            (pos + sp.in_secs as f64 * rate, pos + (sp.in_secs + sp.out_secs) as f64 * rate)
+                        } else {
+                            (sp.out_start, sp.out_end)
+                        };
+                        self.bass_swap_at = Self::swap_point(bp.old, from, pos, mid, end);
+                    }
                 }
-                _ => self.autofade.start(self.crossfader),
+                _ => {
+                    self.autofade.start(self.crossfader);
+                    if let Some(bp) = beat {
+                        let len = self.autofade.fade_secs as f64 * rate;
+                        self.bass_swap_at = Self::swap_point(bp.old, from, pos, pos + len / 2.0, pos + len);
+                    }
+                }
             }
         } else if self.decks[to].pending.is_none() && !self.load_next(to, false, false) && manual {
             self.notify(trf("Playlist {} hat keinen nächsten Titel", &[&theme::deck_letter(to)]), now);

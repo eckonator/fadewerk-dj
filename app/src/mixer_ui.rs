@@ -32,6 +32,8 @@ pub struct MixerModel<'a> {
     /// EQ je Player in dB und Kill-Tasten, Reihenfolge Bässe, Mitten, Höhen.
     pub eq_db: [[f32; 3]; 2],
     pub eq_kill: [[bool; 3]; 2],
+    /// Bass-Swap: Anteil des Basses, den jeder Player gerade behält (1 = unberührt); der Bass-Knopf dreht mit.
+    pub bass_level: [f32; 2],
     /// Laufende Aufnahme: Sekunden bisher, ob sie gerade abgeschlossen wird, geschriebene Bytes.
     pub recording: Option<(f64, bool, u64)>,
     /// Mikrofon an, mit aktuellem Pegel (0 bis 1).
@@ -251,7 +253,11 @@ fn eq_strip(ui: &mut egui::Ui, m: &MixerModel<'_>, out: &mut Vec<MixerAction>) {
             let kr = Rect::from_center_size(pos2(cx, knob_y), vec2(d, d));
             // Ein abgeschaltetes Band zeigt seinen Bogen in Rot
             let color = if killed { theme::cue() } else { theme::deck_color(deck) };
-            let (resp, new) = hw::knob(ui, kr, ("eq", deck, band), to_norm(db), to_norm(0.0), color);
+            // Bass-Swap dreht den Bass-Knopf sichtbar herunter; wer ihn anfasst, sieht seine eigene Stellung
+            let swapped = if band == eq::LOW { m.bass_level[deck] } else { 1.0 };
+            let held = ui.ctx().is_being_dragged(ui.id().with(("eq", deck, band))) || (ui.rect_contains_pointer(kr) && ui.input(|i| i.pointer.any_down()));
+            let shown = if swapped < 1.0 && !held { to_norm(db) * swapped } else { to_norm(db) };
+            let (resp, new) = hw::knob(ui, kr, ("eq", deck, band), shown, to_norm(0.0), color);
             // Pfeiltasten in ganzen dB (die Skala ist links und rechts von 0 dB verschieden gestaucht)
             let keyed = hw::nudge(ui, &resp, db.round(), 1.0, settings::EQ_MIN_DB, settings::EQ_MAX_DB);
             resp.on_hover_text(format!("{} {:+.1} dB", tr(name), db));
@@ -263,8 +269,11 @@ fn eq_strip(ui: &mut egui::Ui, m: &MixerModel<'_>, out: &mut Vec<MixerAction>) {
                 out.push(MixerAction::Eq { deck, band, db: if v.abs() < 0.6 { 0.0 } else { v } });
             }
             let br = Rect::from_center_size(pos2(cx, kr.bottom() + 3.0 + kill_h / 2.0), vec2((d + 6.0).min(slot - 3.0), kill_h));
-            let b = ui.put(br, |ui: &mut egui::Ui| hw::button(ui, br.size(), "KILL", fonts::bold(8.5), hw::Look::Color(theme::cue()), killed, true));
-            if b.on_hover_text(tr("Band ganz herausnehmen")).clicked() {
+            let swapping = swapped < 1.0 && !killed;
+            let (label, look) = if swapping { ("SWAP", theme::yellow()) } else { ("KILL", theme::cue()) };
+            let b = ui.put(br, |ui: &mut egui::Ui| hw::button(ui, br.size(), label, fonts::bold(8.5), hw::Look::Color(look), killed || swapping, true));
+            let tip = if swapping { tr("Bass-Swap nimmt den Bass gerade heraus (Klick: ganz herausnehmen)") } else { tr("Band ganz herausnehmen") };
+            if b.on_hover_text(tip).clicked() {
                 out.push(MixerAction::EqKill { deck, band, on: !killed });
             }
         }

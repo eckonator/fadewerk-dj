@@ -375,6 +375,10 @@ pub struct FadeWerkDjApp {
     /// Zuletzt an die Engine geschickte EQ-Faktoren; NaN erzwingt erneutes Senden.
     eq_sent: [[f32; 3]; 2],
     bass_swap: bool,
+    /// Bass-Swap im Takt: Stelle im alten Titel, an der der Bass getauscht ist (`start_fade`).
+    bass_swap_at: Option<beatmatch::SwapPoint>,
+    /// Anteil des Basses je Player, den Bass-Swap gerade übrig lässt (1 = unberührt), für die EQ-Knöpfe.
+    bass_level: [f32; 2],
     auto_sync: bool,
     meters: [Meter; 3],
     /// Frequenzbänder des Masters für MAIN.
@@ -579,7 +583,7 @@ impl FadeWerkDjApp {
             audio_errors_seen: (0, 0.0),
             audio_restarted: f64::NEG_INFINITY,
             eq_sent: [[f32::NAN; 3]; 2],
-            bass_swap: settings.bass_swap,
+            bass_swap: settings.bass_swap || std::env::var_os("FW_BASS_SWAP").is_some(),
             auto_sync: settings.auto_sync || std::env::var_os("FW_AUTOSYNC").is_some(),
             meters: Default::default(),
             bands: Default::default(),
@@ -625,6 +629,8 @@ impl FadeWerkDjApp {
             plays: (HashMap::new(), u64::MAX),
             ratings: Default::default(),
             beat_lock: None,
+            bass_swap_at: None,
+            bass_level: [1.0; 2],
             fade_suggest: Vec::new(),
             fade_suggested: 0,
             midi: Default::default(),
@@ -1497,6 +1503,7 @@ impl eframe::App for FadeWerkDjApp {
             head_device: self.head_audio.is_some(),
             eq_db: self.eq_db,
             eq_kill: self.eq_kill,
+            bass_level: self.bass_level,
             recording: self.recording.as_ref().map(|r| (r.secs(), r.is_stopping(), r.bytes())),
             mic: self.mic.is_some().then_some(self.mic_level),
             fx_labels: &fx_labels,
