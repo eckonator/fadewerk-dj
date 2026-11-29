@@ -9,6 +9,10 @@ impl FadeWerkDjApp {
     /// Titel auf eine gespeicherte Playlist gezogen (aus Titelliste, Historie oder Playlist A/B):
     /// als Einträge vor `at` einfügen (`None` = ans Ende).
     pub(super) fn drop_on_saved(&mut self, id: &str, item: DragItem, at: Option<usize>, now: f64) {
+        if self.saved.is_smart(id) {
+            self.notify(tr("Eine intelligente Kiste füllt sich selbst über ihre Filter"), now);
+            return;
+        }
         let entries: Vec<Entry> = match item {
             DragItem::Files(paths) => paths.into_iter().map(|p| self.saved_entry(p)).collect(),
             DragItem::Row { list, index } => self.entries_from_playlist(list, &[index]),
@@ -51,8 +55,22 @@ impl FadeWerkDjApp {
     /// verteilt oder (Set) jeder Titel auf seine Seite. Ersetzen lässt einen laufenden Titel stehen; steht der
     /// Player, wird der erste neue Titel gleich bereitgelegt.
     pub(super) fn load_saved(&mut self, id: &str, how: SavedLoad, now: f64) {
+        // Intelligente Kiste: erst die Ansicht öffnen, die Titel kommen, sobald Suche und Tags fertig sind
+        if let Some(l) = self.saved.list(id)
+            && let Some(s) = l.smart.clone()
+        {
+            let name = crate::browser::saved::list_label(l);
+            self.browser.open_smart(id, &name, s);
+            self.browser.queue_smart(crate::browser::saved::SmartOp::Load(how));
+            return;
+        }
         let items = self.saved_items(id);
         let name = self.saved.name(id).unwrap_or_default().to_owned();
+        self.load_items(&name, items, how, now);
+    }
+
+    /// Titel (mit Fades und Seite) auf Playlist A/B bringen, siehe [`Self::load_saved`].
+    pub(super) fn load_items(&mut self, name: &str, items: Vec<(PathBuf, TrackFade, Option<usize>)>, how: SavedLoad, now: f64) {
         if items.is_empty() {
             self.notify(trf("„{}“: keine der Dateien ist zu finden", &[&name]), now);
             return;
@@ -162,7 +180,10 @@ impl FadeWerkDjApp {
 
     /// Zeigt eine gespeicherte Playlist im Ordnerbrowser; in der kompakten Ansicht gleitet er dafür herein.
     pub(super) fn reveal_saved(&mut self, id: &str, rename: Option<&str>) {
-        self.browser.open_saved(id, false, rename);
+        match self.saved.list(id).and_then(|l| l.smart.clone().map(|s| (crate::browser::saved::list_label(l), s))) {
+            Some((name, s)) => self.browser.open_smart(id, &name, s),
+            None => self.browser.open_saved(id, false, rename),
+        }
         if self.compact() {
             self.browser_slid = true;
         }

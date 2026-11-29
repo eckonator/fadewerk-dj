@@ -101,6 +101,12 @@ pub enum BrowserAction {
     SavedExportFiles(String),
     /// Kisten aus Dateien importieren, in diesen Ordner (`None` = oberste Ebene).
     SavedImport(Option<String>),
+    /// Jetzige Ansicht (Ordner, Filter, Sortierung) als intelligente Kiste speichern bzw. in eine übernehmen.
+    SmartSave(Box<crate::saved_lists::Smart>, String),
+    SmartUpdate { id: String, smart: Box<crate::saved_lists::Smart> },
+    /// Gefundene Titel einer intelligenten Kiste auf Playlist A/B bringen bzw. als feste Kiste speichern.
+    SmartLoad { name: String, paths: Vec<PathBuf>, how: SavedLoad },
+    SmartFreeze { name: String, paths: Vec<PathBuf> },
     /// Titel in eine gespeicherte Playlist aufnehmen (`None` = in eine neue).
     SavedAddPaths { id: Option<String>, paths: Vec<PathBuf> },
     /// Historie-Tag als gespeicherte Playlist bzw. (`set`) als Set mit den Seiten von damals.
@@ -550,6 +556,12 @@ pub struct Browser {
     saved_expand: Option<String>,
     /// Sichtbarer Bereich der Tabellenzeilen im letzten Bild (Rahmen ziehen: Rand zum Mitscrollen).
     rows_clip: Rect,
+    /// Geöffnete intelligente Kiste: (Kennung, Name, gespeicherte Ansicht). Verlässt der Nutzer die Ansicht
+    /// (anderer Ordner, Historie, Kiste), kommen Suchfilter und Sortierung von davor zurück (`smart_prev`).
+    smart_open: Option<(String, String, crate::saved_lists::Smart)>,
+    smart_prev: Option<(AdvancedSearch, Option<(TrackColumn, bool)>)>,
+    /// Wartet darauf, dass Suche und Tags fertig sind: dann gehen die gefundenen Titel raus (mit Startzeit).
+    smart_op: Option<(saved::SmartOp, f64)>,
     /// Notiz einer Kiste, die gerade bearbeitet wird: (Kennung, Eingabe, Feld noch fokussieren).
     note_edit: Option<(String, String, bool)>,
     /// Titel werden aus dieser gespeicherten Playlist gezogen (Kennung, Stellen): Ablegen in derselben = umsortieren.
@@ -654,6 +666,9 @@ impl Browser {
             saved_expand: None,
             saved_drag: None,
             note_edit: None,
+            smart_open: None,
+            smart_prev: None,
+            smart_op: None,
             rows_clip: Rect::NOTHING,
             queued: None,
             tree_width: if tree_width > 0.0 { tree_width } else { DEFAULT_TREE_W },
@@ -733,7 +748,9 @@ impl Browser {
             (Some(c), Some((s, true))) if s == c => None,
             (Some(c), _) => Some((c, false)),
         };
-        out.push(BrowserAction::TrackSort(self.sort.map(|(c, desc)| (c.key().to_owned(), desc))));
+        if self.smart_open.is_none() {
+            out.push(BrowserAction::TrackSort(self.sort.map(|(c, desc)| (c.key().to_owned(), desc))));
+        }
     }
 
     fn width(&self, c: TrackColumn) -> f32 {
@@ -1210,8 +1227,10 @@ impl Browser {
         // Vor der Liste, damit Eingaben noch in diesem Bild filtern
         self.search_window(&ui.ctx().clone());
         // Geänderte Suche oder „Suchfilter merken“ zum Speichern melden (ohne Merken wird eine leere Suche gespeichert)
+        self.leave_smart_if_gone();
         let now = (self.remember, self.hide_duplicates, self.whole_words, if self.remember { self.adv.clone() } else { AdvancedSearch::default() });
-        if now != self.reported {
+        // Filter einer intelligenten Kiste werden nicht als eigene Suche gemerkt
+        if now != self.reported && self.smart_open.is_none() {
             self.reported = now.clone();
             out.push(BrowserAction::SearchMemory(now.0, now.1, now.2, Box::new(now.3)));
         }
@@ -1954,6 +1973,7 @@ impl Browser {
             let left = ui.horizontal(|ui| {
                 let folder = match (&vlist, dirs.as_slice()) {
                     (Some(v), _) => v.label.clone(),
+                    (None, _) if self.smart_open.is_some() => self.smart_open.as_ref().map(|s| format!("{} {}", saved::SMART_ICON, s.1)).unwrap_or_default(),
                     (None, [one]) => dir_name(one),
                     (None, many) => trf("{} Ordner", &[&many.len()]),
                 };
@@ -2008,10 +2028,21 @@ impl Browser {
             }
         });
         if wrap_tools {
-            ui.horizontal(|ui| tools_w = list_tools(ui, ctx, row_paths, data.missing_analysis, &sel_paths, vlist.is_some(), hist_day, saved_set.as_deref(), out));
+            // Eigene Zeile mit fester Breite: reicht sie nicht, verschwinden die linken Tasten hinter der Kante,
+            // statt die ganze Liste darunter nach links zu schieben (die A/B-Tasten bleiben rechts sichtbar)
+            let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), theme::CTRL_H));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            child.set_clip_rect(row.intersect(ui.clip_rect()));
+            tools_w = list_tools(&mut child, ctx, row_paths, data.missing_analysis, &sel_paths, vlist.is_some(), hist_day, saved_set.as_deref(), out);
+            ui.advance_cursor_after_rect(row);
         }
         self.head_widths.1 = tools_w;
 
+        // Gefundene Titel einer intelligenten Kiste ausliefern, sobald Suche und Tags fertig sind
+        self.smart_ready(ctx, &data.paths, ui.input(|i| i.time), out);
+        if vlist.is_none() {
+            self.smart_bar(ui, searching, out);
+        }
         // Kiste: Notiz über der Liste (Anlass, Ablauf, Wünsche)
         if let Some(l) = saved_id.as_deref().and_then(|id| ctx.saved.list(id)) {
             self.note_area(ui, &l.id, &l.note, out);

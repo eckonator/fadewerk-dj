@@ -21,10 +21,14 @@ const SET_ICON: &str = "🔀";
 
 /// Merkliste.
 const MARK_ICON: &str = "📌";
+/// Intelligente Kiste.
+pub const SMART_ICON: &str = "🔍";
 
 pub(super) fn icon(l: &SavedList) -> &'static str {
     if l.id == MERKLISTE {
         MARK_ICON
+    } else if l.smart.is_some() {
+        SMART_ICON
     } else if l.set {
         SET_ICON
     } else {
@@ -61,6 +65,47 @@ enum NodeMenu {
     ExportFiles,
     /// Kisten in diesen Ordner importieren.
     Import,
+    /// Intelligente Kiste: gefundene Titel als feste Kiste speichern.
+    Freeze,
+}
+
+/// Was mit den gefundenen Titeln einer intelligenten Kiste geschehen soll, sobald Suche und Tags fertig sind.
+#[derive(Clone, Copy, Debug)]
+pub enum SmartOp {
+    Load(SavedLoad),
+    Freeze,
+}
+
+/// So lange wird höchstens auf fehlende Tags gewartet, dann zählt, was da ist.
+const SMART_WAIT_SECS: f64 = 20.0;
+
+fn smart_menu(ui: &mut egui::Ui) -> Option<NodeMenu> {
+    let mut pick = None;
+    for list in [0usize, 1] {
+        if ui.button(trf("An Playlist {} anhängen", &[&theme::deck_letter(list)])).clicked() {
+            pick = Some(NodeMenu::Load(SavedLoad::Append(list)));
+        }
+    }
+    let hint = tr("Abwechselnd ein Titel nach A, der nächste nach B. Passt zum Auto-Fade.");
+    if ui.button(tr("Auf Playlist A und B verteilen")).on_hover_text(hint).clicked() {
+        pick = Some(NodeMenu::Load(SavedLoad::Distribute { replace: false }));
+    }
+    ui.separator();
+    if ui.button(tr("Als feste Kiste speichern")).on_hover_text(tr("Legt eine normale Kiste mit den Titeln an, die jetzt gefunden werden (etwa zum Exportieren oder Umsortieren)")).clicked() {
+        pick = Some(NodeMenu::Freeze);
+    }
+    ui.separator();
+    if ui.button(tr("Umbenennen …")).clicked() {
+        pick = Some(NodeMenu::Rename);
+    }
+    ui.separator();
+    if ui.button(RichText::new(tr("Kiste löschen …")).color(theme::cue())).clicked() {
+        pick = Some(NodeMenu::Delete);
+    }
+    if pick.is_some() {
+        ui.close();
+    }
+    pick
 }
 
 /// Erklärung zum Import (Menüs und Hinweisseite).
@@ -165,7 +210,7 @@ impl Browser {
                     if self.rename_field(ui, id, out) {
                         continue;
                     }
-                    let selected = self.hist.as_ref() == Some(&HistView::SavedList(id.clone()));
+                    let selected = self.hist.as_ref() == Some(&HistView::SavedList(id.clone())) || self.smart_open.as_ref().is_some_and(|s| s.0 == *id);
                     // Wie die Kinder eines aufgeklappten Ordners eingerückt
                     ui.horizontal(|ui| {
                         ui.add_space(ui.spacing().indent);
@@ -218,7 +263,7 @@ impl Browser {
                     };
                     let selected = match &self.hist {
                         Some(HistView::SavedFolder(id) | HistView::SavedList(id)) => id == node.id(),
-                        _ => false,
+                        _ => self.smart_open.as_ref().is_some_and(|s| s.0 == node.id()),
                     };
                     let open = next.is_some_and(|n| n == node.id());
                     let resp = column_item(ui, &label, selected, open, folder_node).interact(Sense::drag());
@@ -233,8 +278,13 @@ impl Browser {
     fn node_input(&mut self, resp: egui::Response, ctx: &BrowserCtx<'_>, node: &Node, parent: Option<&str>, out: &mut Vec<BrowserAction>) {
         let id = node.id().to_owned();
         let is_folder = matches!(node, Node::Folder { .. });
+        let smart = ctx.saved.list(&id).and_then(|l| l.smart.clone().map(|s| (list_label(l), s)));
         let view = if is_folder { HistView::SavedFolder(id.clone()) } else { HistView::SavedList(id.clone()) };
-        if resp.clicked() || (resp.secondary_clicked() && self.hist.as_ref() != Some(&view)) {
+        if let Some((name, s)) = &smart {
+            if (resp.clicked() || resp.secondary_clicked()) && !self.smart_open.as_ref().is_some_and(|o| o.0 == id) {
+                self.open_smart(&id, name, s.clone());
+            }
+        } else if resp.clicked() || (resp.secondary_clicked() && self.hist.as_ref() != Some(&view)) {
             if self.hist.as_ref() != Some(&view) {
                 self.picked.clear();
                 self.exists.clear();
@@ -261,17 +311,20 @@ impl Browser {
             if !mark {
                 self.node_drop_target(&resp, parent, Some(&id), out);
             }
-            self.track_drop_target(&resp, &id, out);
+            if smart.is_none() {
+                self.track_drop_target(&resp, &id, out);
+            }
         }
         let tip = match node {
             Node::List { id } if mark => ctx.saved.list(id).map(|l| trf("{} Titel · Taste M legt den vorgehörten oder die markierten Titel hierher", &[&l.entries.len()])).unwrap_or_default(),
+            Node::List { .. } if smart.is_some() => tr("Intelligente Kiste: Klick zeigt die Titel, die jetzt zu Ordnern und Filtern passen").to_owned(),
             Node::List { id } => ctx.saved.list(id).map(|l| trf("{} Titel", &[&l.entries.len()])).unwrap_or_default(),
             Node::Folder { id, .. } => trf("{} Kisten", &[&ctx.saved.lists_in(id).len()]),
         };
         let set = !is_folder && ctx.saved.list(&id).is_some_and(|l| l.set);
         let mut pick = None;
         resp.on_hover_text(tip).context_menu(|ui| {
-            pick = node_menu(ui, is_folder, set, mark, ctx.crate_busy);
+            pick = if smart.is_some() { smart_menu(ui) } else { node_menu(ui, is_folder, set, mark, ctx.crate_busy) };
         });
         let Some(m) = pick else { return };
         match m {
@@ -279,6 +332,18 @@ impl Browser {
             NodeMenu::NewFolder => out.push(BrowserAction::SavedNewFolder(Some(id))),
             NodeMenu::Rename => self.start_rename(ctx, &id),
             NodeMenu::Delete => out.push(BrowserAction::SavedDelete(id)),
+            NodeMenu::Load(how) if smart.is_some() => {
+                if let Some((name, s)) = smart {
+                    self.open_smart(&id, &name, s);
+                    self.smart_op = Some((SmartOp::Load(how), f64::NAN));
+                }
+            }
+            NodeMenu::Freeze => {
+                if let Some((name, s)) = smart {
+                    self.open_smart(&id, &name, s);
+                    self.smart_op = Some((SmartOp::Freeze, f64::NAN));
+                }
+            }
             NodeMenu::Load(how) => out.push(BrowserAction::SavedLoad { id, how }),
             NodeMenu::Clear => out.push(BrowserAction::SavedClear(id)),
             NodeMenu::Export(format) => out.push(BrowserAction::SavedExport { id, format }),
@@ -450,6 +515,117 @@ impl Browser {
         });
     }
 
+    /// Öffnet die Ansicht einer intelligenten Kiste: ihre Ordner, Filter und Sortierung. Die bisherigen Filter
+    /// kommen zurück, sobald der Nutzer die Ansicht verlässt.
+    pub fn open_smart(&mut self, id: &str, name: &str, smart: crate::saved_lists::Smart) {
+        if self.smart_open.is_none() {
+            self.smart_prev = Some((self.adv.clone(), self.sort));
+        }
+        self.smart_op = None;
+        self.hist = None;
+        self.selected = smart.folders.clone();
+        if let Some(f) = smart.folders.first() {
+            self.note_root(&f.clone());
+        }
+        self.rescan();
+        self.adv = smart.search.clone();
+        self.filter = smart.filter.clone();
+        self.set_sort(smart.sort.as_ref());
+        self.smart_open = Some((id.to_owned(), name.to_owned(), smart));
+        self.saved_expand = Some(id.to_owned());
+    }
+
+    /// Nach [`Self::open_smart`]: die gefundenen Titel gehen raus, sobald Suche und Tags fertig sind.
+    pub fn queue_smart(&mut self, op: SmartOp) {
+        self.smart_op = Some((op, f64::NAN));
+    }
+
+    /// Hat der Nutzer die Ansicht der intelligenten Kiste verlassen, kommen Filter und Sortierung von davor zurück.
+    pub(super) fn leave_smart_if_gone(&mut self) {
+        let Some((_, _, s)) = &self.smart_open else { return };
+        if self.hist.is_none() && self.selected == s.folders {
+            return;
+        }
+        self.smart_open = None;
+        self.smart_op = None;
+        if let Some((adv, sort)) = self.smart_prev.take() {
+            self.adv = adv;
+            self.sort = sort;
+        }
+    }
+
+    /// Jetzige Ansicht als Gespeichertes einer intelligenten Kiste.
+    fn current_smart(&self) -> crate::saved_lists::Smart {
+        crate::saved_lists::Smart {
+            folders: self.selected.clone(),
+            search: self.adv.clone(),
+            filter: self.filter.trim().to_owned(),
+            sort: self.sort.map(|(c, d)| (c.key().to_owned(), d)),
+        }
+    }
+
+    /// Zeile über der Titelliste: in einer intelligenten Kiste ihr Name und „Änderungen übernehmen“, sonst bei
+    /// aktiver Suche „Als intelligente Kiste speichern“.
+    pub(super) fn smart_bar(&mut self, ui: &mut egui::Ui, searching: bool, out: &mut Vec<BrowserAction>) {
+        let now = self.current_smart();
+        if let Some((id, _, stored)) = &self.smart_open {
+            if *stored == now {
+                return;
+            }
+            let (id, stored) = (id.clone(), stored.clone());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr("Ordner, Filter oder Sortierung geändert.")).size(12.0).color(theme::yellow()));
+                if ui.small_button(tr("In die Kiste übernehmen")).clicked() {
+                    out.push(BrowserAction::SmartUpdate { id: id.clone(), smart: Box::new(now.clone()) });
+                    if let Some(o) = self.smart_open.as_mut() {
+                        o.2 = now.clone();
+                    }
+                }
+                if ui.small_button(tr("Verwerfen")).clicked() {
+                    self.adv = stored.search.clone();
+                    self.filter = stored.filter.clone();
+                    self.set_sort(stored.sort.as_ref());
+                }
+            });
+            return;
+        }
+        if !searching || self.selected.is_empty() {
+            return;
+        }
+        ui.horizontal(|ui| {
+            let tip = tr("Merkt sich Ordner, Filter und Sortierung unter „Plattenkisten“. Beim Öffnen zeigt sie, was dann dazu passt – neue Titel kommen von selbst dazu.");
+            if ui.small_button(format!("{SMART_ICON} {}", tr("Als intelligente Kiste speichern"))).on_hover_text(tip).clicked() {
+                let name = smart_name(&now);
+                out.push(BrowserAction::SmartSave(Box::new(now), name));
+            }
+        });
+    }
+
+    /// Liefert die gefundenen Titel einer intelligenten Kiste aus, sobald die Suche durch ist und alle Tags gelesen
+    /// sind (Filter und Sortierung brauchen sie), höchstens [`SMART_WAIT_SECS`] gewartet.
+    pub(super) fn smart_ready(&mut self, ctx: &BrowserCtx<'_>, paths: &[std::path::PathBuf], now: f64, out: &mut Vec<BrowserAction>) {
+        let Some((op, started)) = self.smart_op else { return };
+        let Some((_, name, _)) = &self.smart_open else {
+            self.smart_op = None;
+            return;
+        };
+        if started.is_nan() {
+            self.smart_op = Some((op, now));
+            return;
+        }
+        let tags = self.tracks.iter().all(|p| ctx.metas.contains_key(p));
+        let fresh = self.list_cache.as_ref().is_some_and(|c| c.data_gen == ctx.data_gen);
+        if self.scanning || (!(tags && fresh) && now - started < SMART_WAIT_SECS) {
+            return;
+        }
+        let (name, paths) = (name.clone(), paths.to_vec());
+        self.smart_op = None;
+        out.push(match op {
+            SmartOp::Load(how) => BrowserAction::SmartLoad { name, paths, how },
+            SmartOp::Freeze => BrowserAction::SmartFreeze { name, paths },
+        });
+    }
+
     /// Notiz einer Kiste über ihrer Titelliste: ohne Notiz ein schmaler Hinweis zum Anlegen, sonst der Text;
     /// ein Klick bearbeitet ihn. Wegklicken übernimmt, Esc verwirft.
     pub(super) fn note_area(&mut self, ui: &mut egui::Ui, id: &str, note: &str, out: &mut Vec<BrowserAction>) {
@@ -519,13 +695,23 @@ pub(super) fn crate_menu(ui: &mut egui::Ui, saved: &crate::saved_lists::SavedLis
                 });
             }
             Node::List { id } => {
-                let Some(l) = saved.list(id) else { continue };
+                let Some(l) = saved.list(id).filter(|l| l.smart.is_none()) else { continue };
                 if ui.button(format!("{} {}", icon(l), list_label(l))).clicked() {
                     *pick = Some(Some(id.clone()));
                 }
             }
         }
     }
+}
+
+/// Vorschlag für den Namen einer neuen intelligenten Kiste aus ihren Filtern, etwa „Genre: Rock · Jahr: 1980–1989“.
+fn smart_name(s: &crate::saved_lists::Smart) -> String {
+    use crate::search::Field;
+    let mut parts: Vec<String> = Field::ALL.into_iter().filter(|f| s.search.is_set(*f)).map(|f| format!("{}: {}", tr(f.name()), s.search.summary(f))).collect();
+    if !s.filter.is_empty() {
+        parts.insert(0, format!("„{}“", s.filter));
+    }
+    if parts.is_empty() { tr("Intelligente Kiste").to_owned() } else { parts.join(" · ") }
 }
 
 /// Kennung, die beim Ablegen auf sich selbst nichts bewirkt (Eintrag auf sich selbst gezogen).
