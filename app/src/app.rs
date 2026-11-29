@@ -940,6 +940,13 @@ impl FadeWerkDjApp {
             if std::env::var_os("FW_POPULARITY").is_some() {
                 app.browser_action(BrowserAction::Popularity(tracks.clone()), 0.0);
             }
+            // FW_EQ=<Voreinstellung>: Klangregelung eingeschaltet mit dieser Vorgabe (z. B. dance, saal)
+            if let Some(gains) = std::env::var("FW_EQ").ok().and_then(|k| crate::master_eq_ui::builtin(&k).map(|g| (k, g))) {
+                app.settings.master_eq = gains.1;
+                app.settings.master_eq_preset = gains.0;
+                app.settings.master_eq_on = true;
+                app.push_master_eq();
+            }
             // FW_HISTORY=1: Beispiel-Historie aus den Demo-Titeln (nicht gespeichert), Tag geöffnet
             if std::env::var_os("FW_HISTORY").is_some() {
                 app.demo_history(&tracks);
@@ -1528,6 +1535,7 @@ impl eframe::App for FadeWerkDjApp {
             head_mix: self.head_mix,
             head_volume: self.head_volume,
             master_volume: self.master_volume,
+            master_eq: self.settings.master_eq_on,
             audio_ok: self.audio_error.is_none(),
             compact,
             head_device: self.head_audio.is_some(),

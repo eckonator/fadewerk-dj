@@ -24,6 +24,8 @@ pub struct MixerModel<'a> {
     pub head_mix: f32,
     pub head_volume: f32,
     pub master_volume: f32,
+    /// Klangregelung der Lautsprecher an?
+    pub master_eq: bool,
     pub audio_ok: bool,
     /// Kompakte Ansicht: flachere Pegelbrücke.
     pub compact: bool,
@@ -56,6 +58,9 @@ pub enum MixerAction {
     EqKill { deck: usize, band: usize, on: bool },
     /// Aufnahme starten bzw. beenden.
     Record,
+    /// Klangregelung (Einstellungen → Audio) zum Vergleichen aus- bzw. einschalten; Rechtsklick öffnet sie.
+    MasterEq,
+    MasterEqSettings,
     Mic,
     /// Effekt-Pad auslösen: über Master oder nur auf dem Kopfhörer (vorhören).
     Fx { slot: usize, to_master: bool },
@@ -147,7 +152,18 @@ pub fn show_mixer(ui: &mut egui::Ui, m: &MixerModel<'_>, out: &mut Vec<MixerActi
 pub fn master_row(ui: &mut egui::Ui, m: &MixerModel<'_>, out: &mut Vec<MixerAction>) {
     ui.horizontal(|ui| {
         ui.label(small("MASTER"));
-        let (resp, new) = hw::mini_fader(ui, "master", m.master_volume, settings::DEFAULT_MASTER_VOLUME, 0.0, 1.0, ui.available_width());
+        // Rechts: Lämpchen der Klangregelung, davor der Fader über den Rest
+        let eq_w = 30.0;
+        let (resp, new) = hw::mini_fader(ui, "master", m.master_volume, settings::DEFAULT_MASTER_VOLUME, 0.0, 1.0, ui.available_width() - eq_w - ui.spacing().item_spacing.x);
+        let eq = hw::button(ui, vec2(eq_w, 18.0), "EQ", fonts::bold(10.0), hw::Look::Color(theme::select_accent()), m.master_eq, true);
+        let tip = if m.master_eq { tr("Klangregelung an: zum Vergleichen ausschalten (Rechtsklick: einstellen)") } else { tr("Klangregelung aus: einschalten (Rechtsklick: einstellen unter Einstellungen → Audio)") };
+        let eq = eq.on_hover_text(tip);
+        if eq.clicked() {
+            out.push(MixerAction::MasterEq);
+        }
+        if eq.secondary_clicked() {
+            out.push(MixerAction::MasterEqSettings);
+        }
         if let Some(v) = hw::nudge(ui, &resp, m.master_volume, VOLUME_STEP, 0.0, 1.0).or(new) {
             out.push(MixerAction::MasterVolume(v));
         }

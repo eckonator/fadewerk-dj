@@ -106,6 +106,9 @@ pub enum SettingsAction {
     RecordRevealDir,
     KeepAwake(bool),
     Limiter(bool),
+    /// Klangregelung an/aus bzw. geändert (siehe `master_eq_ui::EqEdit`).
+    MasterEqOn(bool),
+    MasterEq(crate::master_eq_ui::EqEdit),
     /// Anzeige in der Statuszeile ein/aus: 0 Uhr, 1 Akku, 2 CPU, 3 RAM, 4 Temperatur.
     StatusItem(usize, bool),
     MicDevice(Option<String>),
@@ -188,6 +191,8 @@ pub struct SettingsUi {
     icon_picker: Option<usize>,
     /// „Alle Effekte zurücksetzen“ wurde einmal geklickt und wartet auf Bestätigung.
     confirm_fx_reset: bool,
+    /// Klangregelung: Zustand beim Speichern unter einem Namen.
+    eq_editor: crate::master_eq_ui::EqEditor,
     /// „Caches leeren“ bzw. „Zurücksetzen“ wartet auf Bestätigung.
     confirm_clear: bool,
     /// „Alle Zuordnungen löschen“ (Controller) wartet auf Bestätigung.
@@ -809,6 +814,16 @@ impl SettingsUi {
             let info = tr("Wird der Mix lauter als die Lautsprecher können, senkt der Limiter die Spitzen weich ab, statt sie hart abzuschneiden (verzerrt nicht). Gilt auch für die Aufnahme.");
             if switch(ui, tr("Limiter"), s.limiter, true, tr("Schützt vor Übersteuern"), info).clicked() {
                 out.push(SettingsAction::Limiter(!s.limiter));
+            }
+        });
+        card(ui, tr("Klangregelung"), |ui| {
+            let info = tr("Passt den Klang an Raum und Anlage an, etwa wenn ein Saal dröhnt oder die Boxen wenig Bass haben. Wirkt nur auf die Lautsprecher, nicht auf Kopfhörer und Aufnahme. Damit nichts übersteuert, wird um die stärkste Anhebung leiser geregelt. Im Mixer schaltet das Lämpchen EQ sie zum Vergleichen aus und ein.");
+            if switch(ui, tr("Klangregelung"), s.master_eq_on, true, tr("Sechs Bänder für die Lautsprecher"), info).clicked() {
+                out.push(SettingsAction::MasterEqOn(!s.master_eq_on));
+            }
+            ui.add_space(6.0);
+            if let Some(e) = self.eq_editor.show(ui, s.master_eq_on, s.master_eq, &s.master_eq_preset, &s.master_eq_custom) {
+                out.push(SettingsAction::MasterEq(e));
             }
         });
         if refresh {
