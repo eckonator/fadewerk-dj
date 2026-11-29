@@ -41,6 +41,17 @@ impl Band {
         }
     }
 
+    /// Wendet den Rahmen auf eine Auswahl an. Beginnt er im leeren Bereich unter den Titeln (Zeile `n` = hinter
+    /// der letzten) und ist der Zeiger noch dort, ist nichts markiert.
+    pub fn apply<T: Clone + Eq + std::hash::Hash>(&self, sel: &mut crate::selection::Selection<T>, rows: &[T]) {
+        let n = rows.len();
+        if self.anchor >= n && self.current >= n {
+            sel.clear();
+        } else {
+            sel.select_range(rows, self.anchor, self.current);
+        }
+    }
+
     pub fn store(self, ctx: &egui::Context, id: egui::Id) {
         ctx.data_mut(|d| d.insert_temp(id, self));
     }

@@ -819,7 +819,21 @@ pub fn show(
         // So hoch, dass auch einer der letzten Titel ganz nach oben rücken kann
         let below_current = current_top.map_or(0.0, |top| top + view_h - ui.cursor().top());
         let rest = ui.available_height().max(below_current).max(row_h);
-        let (rect, resp) = ui.allocate_exact_size(vec2(width, rest), Sense::hover());
+        // Leerer Bereich unter den Titeln: auch hier beginnt ein Rahmen (dann von unten nach oben)
+        let (rect, resp) = ui.allocate_exact_size(vec2(width, rest), if n > 0 { Sense::click_and_drag() } else { Sense::hover() });
+        if resp.drag_started() && n > 0 {
+            band = Some(crate::band::Band::begin(ui.ctx(), n, rect));
+            sel.clear();
+            keynav::focus(ui.ctx(), me);
+        }
+        if let Some(b) = band.as_mut() {
+            if b.anchor >= n {
+                band_anchor = Some(rect);
+            }
+            if crate::band::Band::pointer_y(ui.ctx(), clip).is_some_and(|y| y >= rect.top()) {
+                b.current = n;
+            }
+        }
         if pl.entries.is_empty() {
             ui.painter().text(rect.center_top() + vec2(0.0, 30.0), Align2::CENTER_CENTER, tr("Leer. Titel aus dem Ordner hierher ziehen."), FontId::proportional(12.5), theme::faint());
         } else if n == 0 {
@@ -842,8 +856,10 @@ pub fn show(
         }
     });
     if let Some(b) = band {
-        sel.select_range(&all_rows(), b.anchor, b.current);
-        cursor = Some(entry_at(b.current.min(n_rows.saturating_sub(1))));
+        b.apply(&mut sel, &all_rows());
+        if b.current < n_rows {
+            cursor = Some(entry_at(b.current));
+        }
         b.store(ui.ctx(), band_id);
     }
     match cursor {
