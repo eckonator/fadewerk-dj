@@ -734,6 +734,9 @@ impl FadeWerkDjApp {
             BrowserAction::SavedReorder { id, slots, before } => self.saved.move_entries(&id, &slots, before),
             BrowserAction::SavedLoad { id, how } => self.load_saved(&id, how, now),
             BrowserAction::SavedNote { id, note } => self.saved.set_note(&id, &note),
+            BrowserAction::SavedExport { id, format } => self.export_saved(&id, format, now),
+            BrowserAction::SavedExportFiles(id) => self.export_saved_files(&id, now),
+            BrowserAction::SavedImport(folder) => self.import_saved(folder),
             BrowserAction::SavedClear(id) => {
                 self.saved.clear(&id);
                 self.notify(tr("Merkliste geleert"), now);

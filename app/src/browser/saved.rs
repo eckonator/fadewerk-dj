@@ -57,7 +57,14 @@ enum NodeMenu {
     Delete,
     /// Merkliste leeren.
     Clear,
+    Export(crate::history::ExportFormat),
+    ExportFiles,
+    /// Kisten in diesen Ordner importieren.
+    Import,
 }
+
+/// Erklärung zum Import (Menüs und Hinweisseite).
+const IMPORT_HINT: &str = "FadeWerk-DJ-Kisten (.json), Historie-Dateien oder Playlists anderer Programme (.m3u, .m3u8). Fehlende Titel werden in deinen Musikordnern gesucht.";
 
 impl Browser {
     /// Klick und Menü auf „Playlists“ (Baum und Spalten). `true`, wenn geöffnet.
@@ -72,6 +79,11 @@ impl Browser {
             }
             if ui.button(tr("Neuer Ordner")).clicked() {
                 out.push(BrowserAction::SavedNewFolder(None));
+                ui.close();
+            }
+            ui.separator();
+            if ui.add_enabled(!_ctx.crate_busy, Button::new(tr("Kisten importieren …"))).on_hover_text(tr(IMPORT_HINT)).clicked() {
+                out.push(BrowserAction::SavedImport(None));
                 ui.close();
             }
         });
@@ -259,7 +271,7 @@ impl Browser {
         let set = !is_folder && ctx.saved.list(&id).is_some_and(|l| l.set);
         let mut pick = None;
         resp.on_hover_text(tip).context_menu(|ui| {
-            pick = node_menu(ui, is_folder, set, mark);
+            pick = node_menu(ui, is_folder, set, mark, ctx.crate_busy);
         });
         let Some(m) = pick else { return };
         match m {
@@ -269,6 +281,9 @@ impl Browser {
             NodeMenu::Delete => out.push(BrowserAction::SavedDelete(id)),
             NodeMenu::Load(how) => out.push(BrowserAction::SavedLoad { id, how }),
             NodeMenu::Clear => out.push(BrowserAction::SavedClear(id)),
+            NodeMenu::Export(format) => out.push(BrowserAction::SavedExport { id, format }),
+            NodeMenu::ExportFiles => out.push(BrowserAction::SavedExportFiles(id)),
+            NodeMenu::Import => out.push(BrowserAction::SavedImport(Some(id))),
         }
     }
 
@@ -425,6 +440,13 @@ impl Browser {
             if ui.add(Button::new(label).min_size(vec2(0.0, theme::CTRL_H))).clicked() {
                 out.push(BrowserAction::SavedNewFolder(folder.clone()));
             }
+            let b = Button::new(tr("Importieren …")).min_size(vec2(0.0, theme::CTRL_H));
+            if ui.add_enabled(!ctx.crate_busy, b).on_hover_text(tr(IMPORT_HINT)).clicked() {
+                out.push(BrowserAction::SavedImport(folder.clone()));
+            }
+            if ctx.crate_busy {
+                ui.add(egui::Spinner::new().size(14.0));
+            }
         });
     }
 
@@ -511,7 +533,7 @@ fn resp_id_hint<'a>(folder: Option<&'a str>, before: Option<&'a str>) -> &'a str
     before.or(folder).unwrap_or("")
 }
 
-fn node_menu(ui: &mut egui::Ui, folder: bool, set: bool, mark: bool) -> Option<NodeMenu> {
+fn node_menu(ui: &mut egui::Ui, folder: bool, set: bool, mark: bool, busy: bool) -> Option<NodeMenu> {
     let mut pick = None;
     let keep = tr("Ein gerade laufender Titel bleibt.");
     if folder {
@@ -520,6 +542,9 @@ fn node_menu(ui: &mut egui::Ui, folder: bool, set: bool, mark: bool) -> Option<N
         }
         if ui.button(tr("Neuer Unterordner")).clicked() {
             pick = Some(NodeMenu::NewFolder);
+        }
+        if ui.add_enabled(!busy, Button::new(tr("Kisten hierher importieren …"))).on_hover_text(tr(IMPORT_HINT)).clicked() {
+            pick = Some(NodeMenu::Import);
         }
     } else if set {
         if ui.button(tr("Set laden (A und B)")).on_hover_text(tr(super::SET_LOAD_HINT)).clicked() {
@@ -546,6 +571,25 @@ fn node_menu(ui: &mut egui::Ui, folder: bool, set: bool, mark: bool) -> Option<N
             }
             if ui.button(tr("A und B ersetzen (verteilt)")).on_hover_text(keep).clicked() {
                 pick = Some(NodeMenu::Load(SavedLoad::Distribute { replace: true }));
+            }
+        });
+    }
+    if !folder {
+        ui.menu_button(tr("Exportieren"), |ui| {
+            use crate::history::ExportFormat;
+            for (format, label, tip) in [
+                (ExportFormat::M3u, "Als Playlist (M3U8) …", "Lässt sich in fast jedem Player öffnen"),
+                (ExportFormat::Csv, "Als Tabelle (CSV) …", "Interpret, Titel, Album, Länge – etwa für Excel oder zum Ausdrucken"),
+                (ExportFormat::Json, "Als FadeWerk-DJ-Kiste …", "Mit Fade-Bereichen, Notiz und Seiten, zum Sichern oder für einen anderen Rechner"),
+            ] {
+                if ui.button(tr(label)).on_hover_text(tr(tip)).clicked() {
+                    pick = Some(NodeMenu::Export(format));
+                }
+            }
+            ui.separator();
+            let tip = tr("Kopiert die Titel in einen neuen Ordner (etwa auf einem USB-Stick), vorn nummeriert, dazu Playlist und Kisten-Datei. So lässt sich alles auf einem anderen Rechner wieder importieren.");
+            if ui.add_enabled(!busy, Button::new(tr("Mit Musikdateien exportieren …"))).on_hover_text(tip).clicked() {
+                pick = Some(NodeMenu::ExportFiles);
             }
         });
     }

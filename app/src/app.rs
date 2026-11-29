@@ -466,6 +466,9 @@ pub struct FadeWerkDjApp {
     history_clock: std::time::Instant,
     /// Laufender Import einer Historie oder Playlist.
     import_rx: Option<std::sync::mpsc::Receiver<crate::history::ImportResult>>,
+    /// Laufender Import von Kisten (Zielordner im Baum) bzw. Export mit Musikdateien (Name der Kiste).
+    crate_import: Option<(std::sync::mpsc::Receiver<crate::crate_io::ImportResult>, Option<String>)>,
+    crate_copy: Option<(std::sync::mpsc::Receiver<crate::crate_io::CopyEvent>, String)>,
     history_dialog: Option<HistoryDialog>,
     /// Zum Neuzeichnen aus Hintergrund-Threads.
     repaint_ctx: egui::Context,
@@ -645,6 +648,8 @@ impl FadeWerkDjApp {
             history_ended: [0; 2],
             history_clock: std::time::Instant::now(),
             import_rx: None,
+            crate_import: None,
+            crate_copy: None,
             history_dialog: None,
             repaint_ctx: cc.egui_ctx.clone(),
         };
@@ -1099,6 +1104,7 @@ impl eframe::App for FadeWerkDjApp {
         self.poll_fx(now);
         self.poll_fade_preview(now);
         self.poll_import(now);
+        self.poll_crate_io(now);
         self.poll_check(now);
         self.poll_recording(now);
         self.record_plays();
@@ -1279,6 +1285,7 @@ impl eframe::App for FadeWerkDjApp {
             history: &self.history,
             saved: &self.saved,
             importing: self.import_rx.is_some(),
+            crate_busy: self.crate_import.is_some() || self.crate_copy.is_some(),
             data_gen: self.data_gen,
         };
         // Höhe merken; ohne gespeicherten Wert 240 pt, auf hohen Monitoren mehr (bei 1400 pt Höhe etwa 450),

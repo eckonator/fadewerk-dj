@@ -177,6 +177,10 @@ view; otherwise in the live view. The choice is remembered.
   drag it straight onto a playlist or a deck. Each crate can carry a **note** (occasion, schedule, requests).
   **Bookmarks** sit at the top: press **M** to bookmark the track you are pre-listening to or the selected
   tracks (also assignable to a MIDI button). Crates show up in the command search, too.
+  Export a crate as M3U8, CSV or FadeWerk DJ crate file (with fades, note and sides), or **with its music
+  files** into a folder, e.g. on a USB stick: the tracks are numbered in order and come with a playlist and a
+  crate file, so the whole folder can be imported again elsewhere. Import crates, history files or M3U/M3U8
+  playlists; missing tracks are looked for in your music folders.
 - **Fast with large collections and network drives**: tags that were read once and the track lists of slow
   folders are remembered (no database: the folder is still read live in the background and its result wins).
 - On wide monitors the folder browser can sit to the right of the decks; for two monitors, **detach it into
