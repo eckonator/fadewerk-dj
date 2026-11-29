@@ -38,6 +38,7 @@ mod library;
 mod output;
 mod played;
 mod prefs;
+mod saved;
 mod views;
 
 /// So lange steht „Aussetzer“ in der Statuszeile, nachdem die Audio-Ausgabe nicht nachkam.
@@ -438,6 +439,8 @@ pub struct FadeWerkDjApp {
     browser_window_lost: u32,
     /// Gespielte Titel je Tag (`historie/`).
     history: History,
+    /// Gespeicherte Playlists (Ordner „Playlists“ im Browser).
+    saved: crate::saved_lists::SavedLists,
     /// Wie oft jeder Titel laut Historie gespielt wurde, und für welchen Stand der Historie.
     plays: (HashMap<PathBuf, u32>, u64),
     /// Eigene Bewertungen (`bewertung.json`).
@@ -626,6 +629,7 @@ impl FadeWerkDjApp {
             browser_window_init: None,
             browser_window_lost: 0,
             history: History::default(),
+            saved: Default::default(),
             plays: (HashMap::new(), u64::MAX),
             ratings: Default::default(),
             beat_lock: None,
@@ -690,6 +694,7 @@ impl FadeWerkDjApp {
         }
         if app.persist {
             app.history = History::load();
+            app.saved = crate::saved_lists::SavedLists::load();
             app.ratings = crate::ratings::Ratings::load();
             app.popularity = crate::popularity::Popularity::load();
         }
@@ -931,6 +936,10 @@ impl FadeWerkDjApp {
             if std::env::var_os("FW_HISTORY").is_some() {
                 app.demo_history(&tracks);
             }
+            // FW_SAVED=1: Beispiel-Playlists in Ordnern (nicht gespeichert), eine davon geöffnet; FW_SAVED=ordner = Ordner gewählt
+            if let Some(v) = std::env::var_os("FW_SAVED") {
+                app.demo_saved(&tracks, v == "ordner");
+            }
             // FW_PREVIEW=1: den zweiten Titel vorhören, um die Vorhör-Anzeige zu prüfen
             if std::env::var_os("FW_PREVIEW").is_some()
                 && let Some(t) = tracks.get(1)
@@ -1113,6 +1122,7 @@ impl eframe::App for FadeWerkDjApp {
                 self.caches.tag.save_if_dirty(false);
                 self.caches.folder.save_if_dirty();
                 self.history.save_dirty();
+                self.saved.save_dirty();
                 self.ratings.save_if_dirty();
                 self.popularity.save_if_dirty();
             }
@@ -1261,6 +1271,7 @@ impl eframe::App for FadeWerkDjApp {
             compact: slide,
             detached: self.settings.browser_detached,
             history: &self.history,
+            saved: &self.saved,
             importing: self.import_rx.is_some(),
             data_gen: self.data_gen,
         };
@@ -1763,6 +1774,11 @@ impl eframe::App for FadeWerkDjApp {
                     self.history.delete_day(&date);
                     self.notify(trf("Historie {} gelöscht", &[&date]), now);
                 }
+                DialogEvent::DeleteSaved(id) => {
+                    let name = self.saved.name(&id).unwrap_or_default().to_owned();
+                    self.saved.delete(&id);
+                    self.notify(trf("„{}“ gelöscht", &[&name]), now);
+                }
                 DialogEvent::Close => {}
             }
         }
@@ -1896,6 +1912,7 @@ impl Drop for FadeWerkDjApp {
             self.caches.tag.save_if_dirty(true);
             self.caches.folder.save_if_dirty();
             self.history.save_dirty();
+            self.saved.save_dirty();
             self.ratings.save_if_dirty();
             self.popularity.save_if_dirty();
         }

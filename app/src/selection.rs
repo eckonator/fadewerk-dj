@@ -99,6 +99,18 @@ impl<T: Clone + Eq + Hash> Selection<T> {
         self.cursor.as_ref()
     }
 
+    /// Genau die Zeilen `from..=to` von `rows` (Rahmen ziehen); `anchor` bleibt Ausgangspunkt für ⇧-Klick,
+    /// `cursor` ist die Zeile unter dem Zeiger.
+    pub fn select_range(&mut self, rows: &[T], anchor: usize, cursor: usize) {
+        if rows.is_empty() {
+            return;
+        }
+        let (a, c) = (anchor.min(rows.len() - 1), cursor.min(rows.len() - 1));
+        self.items = rows[a.min(c)..=a.max(c)].iter().cloned().collect();
+        self.anchor = Some(rows[a].clone());
+        self.cursor = Some(rows[c].clone());
+    }
+
     pub fn select_all(&mut self, rows: &[T]) {
         self.items.extend(rows.iter().cloned());
     }

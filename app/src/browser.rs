@@ -18,6 +18,9 @@ use crate::selection::Selection;
 use crate::i18n::{count_tracks, tr, trf};
 use crate::theme;
 use crate::fonts;
+use crate::saved_lists::SavedLists;
+
+mod saved;
 
 pub enum BrowserAction {
     /// Hinten an die Playlist anhängen.
@@ -74,6 +77,19 @@ pub enum BrowserAction {
     /// Playlists A und B wieder so füllen, wie an diesem Tag gespielt wurde.
     HistoryRestore(String),
     HistoryImport,
+    /// Gespeicherte Playlists: neue Playlist bzw. neuer Ordner (in einem Ordner, `None` = oberste Ebene).
+    SavedNewList(Option<String>),
+    SavedNewFolder(Option<String>),
+    SavedRename { id: String, name: String },
+    /// Playlist oder Ordner löschen (mit Rückfrage).
+    SavedDelete(String),
+    /// Eintrag im Baum verschieben: in einen Ordner (`None` = oberste Ebene), vor `before` oder ans Ende.
+    SavedMove { id: String, folder: Option<String>, before: Option<String> },
+    /// Gezogene Titel in eine gespeicherte Playlist aufnehmen, vor der Stelle `at` (`None` = ans Ende).
+    SavedDrop { id: String, item: DragItem, at: Option<usize> },
+    SavedRemove { id: String, slots: Vec<usize> },
+    /// Einträge innerhalb der Playlist verschieben, vor die Stelle `before`.
+    SavedReorder { id: String, slots: Vec<usize>, before: usize },
     Preview(PathBuf),
     StopPreview,
     PreviewSeek(f64),
@@ -236,6 +252,7 @@ pub struct BrowserCtx<'a> {
     /// Läuft der Browser in einem eigenen Fenster?
     pub detached: bool,
     pub history: &'a History,
+    pub saved: &'a SavedLists,
     /// Ein Import der Historie läuft gerade.
     pub importing: bool,
     /// Zählt jede Änderung an `metas` und `bpms`, damit die Titelliste weiß, wann sie neu filtern muss.
@@ -279,11 +296,82 @@ struct Row {
     slot: usize,
 }
 
-/// Was in der Historie gewählt ist: der Ordner selbst (Hinweis) oder ein Tag.
+/// Gewählter virtueller Ordner statt echter Ordner: die Historie (Hinweis) oder ein Tag darin,
+/// „Playlists“ selbst, ein Ordner darin oder eine gespeicherte Playlist.
 #[derive(Clone, PartialEq, Debug)]
 enum HistView {
     Root,
     Day(String),
+    SavedRoot,
+    SavedFolder(String),
+    SavedList(String),
+}
+
+impl HistView {
+    fn is_history(&self) -> bool {
+        matches!(self, Self::Root | Self::Day(_))
+    }
+}
+
+/// Virtuelle Titelliste: ein Tag der Historie oder eine gespeicherte Playlist.
+struct VList<'a> {
+    label: String,
+    entries: &'a [Entry],
+    kind: VKind<'a>,
+}
+
+impl VList<'_> {
+    fn day(&self) -> Option<&str> {
+        match self.kind {
+            VKind::Day(d) => Some(d),
+            VKind::Saved(_) => None,
+        }
+    }
+
+    fn saved(&self) -> Option<&str> {
+        match self.kind {
+            VKind::Saved(id) => Some(id),
+            VKind::Day(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum VKind<'a> {
+    Day(&'a str),
+    Saved(&'a str),
+}
+
+impl VKind<'_> {
+    fn id(&self) -> (u8, &str) {
+        match self {
+            Self::Day(d) => (0, d),
+            Self::Saved(id) => (1, id),
+        }
+    }
+
+    fn owned(&self) -> Remove {
+        match self {
+            Self::Day(d) => Remove::Day(d.to_string(), Vec::new()),
+            Self::Saved(id) => Remove::Saved(id.to_string(), Vec::new()),
+        }
+    }
+}
+
+/// Einträge aus der Historie bzw. einer gespeicherten Playlist entfernen (Stellen in der Liste).
+#[derive(Clone)]
+enum Remove {
+    Day(String, Vec<usize>),
+    Saved(String, Vec<usize>),
+}
+
+impl Remove {
+    fn with(&self, slots: Vec<usize>) -> Self {
+        match self {
+            Self::Day(d, _) => Self::Day(d.clone(), slots),
+            Self::Saved(id, _) => Self::Saved(id.clone(), slots),
+        }
+    }
 }
 
 /// Angaben zu einem Titel: gelesene Tags, sonst die in der Historie gemerkten, sonst aus dem Dateinamen.
@@ -388,6 +476,14 @@ pub struct Browser {
     renaming: Option<(String, String, bool)>,
     /// Den Ordner „Historie“ im Baum aufklappen (ein Tag wurde von außen geöffnet).
     expand_history: bool,
+    /// Gespeicherte Playlist oder Ordner, der gerade umbenannt wird: (Kennung, Eingabe, Feld noch fokussieren).
+    saved_renaming: Option<(String, String, bool)>,
+    /// „Playlists“ und die Ordner bis zu dieser Kennung im Baum aufklappen (etwas wurde von außen geöffnet).
+    saved_expand: Option<String>,
+    /// Sichtbarer Bereich der Tabellenzeilen im letzten Bild (Rahmen ziehen: Rand zum Mitscrollen).
+    rows_clip: Rect,
+    /// Titel werden aus dieser gespeicherten Playlist gezogen (Kennung, Stellen): Ablegen in derselben = umsortieren.
+    saved_drag: Option<(String, Vec<usize>)>,
     /// Ordner-Aktion, die auf das Ende der Suche wartet.
     queued: Option<FolderOp>,
     tree_width: f32,
@@ -484,6 +580,10 @@ impl Browser {
             exists: HashMap::new(),
             renaming: None,
             expand_history: false,
+            saved_renaming: None,
+            saved_expand: None,
+            saved_drag: None,
+            rows_clip: Rect::NOTHING,
             queued: None,
             tree_width: if tree_width > 0.0 { tree_width } else { DEFAULT_TREE_W },
             tree_height: 0.0,
@@ -1201,8 +1301,9 @@ impl Browser {
                     self.tree_node(ui, &root.name(), &root.path, 0, root.user, out);
                 }
             }
-            // Virtueller Ordner unter den echten
+            // Virtuelle Ordner unter den echten
             self.history_tree(ui, ctx, out);
+            self.saved_tree(ui, ctx, out);
         });
     }
 
@@ -1374,14 +1475,20 @@ impl Browser {
                         let input = folder_input(ui, resp, selected, self.menu_count(selected), root.user);
                         self.apply_folder_input(&root.path, input, out);
                     }
-                    let resp = column_item(ui, &format!("🕘 {}", tr("Historie")), self.hist == Some(HistView::Root), self.hist.is_some(), true);
+                    let history = self.hist.as_ref().is_some_and(HistView::is_history);
+                    let resp = column_item(ui, &format!("🕘 {}", tr("Historie")), self.hist == Some(HistView::Root), history, true);
                     self.history_root_input(resp, ctx, out);
+                    let saved = self.hist.as_ref().is_some_and(|h| !h.is_history());
+                    let resp = column_item(ui, &format!("{} {}", saved::LISTS_ICON, tr("Playlists")), self.hist == Some(HistView::SavedRoot), saved, true);
+                    self.saved_root_input(resp, ctx, out);
                 });
-                if self.hist.is_some() {
+                if self.hist.as_ref().is_some_and(HistView::is_history) {
                     last = folder_column(ui, "col-history", w, h, |ui| {
                         let (day, menu) = self.history_days(ui, ctx, true);
                         self.apply_day(day, menu, ctx, out);
                     });
+                } else if self.hist.is_some() {
+                    last = self.saved_columns(ui, ctx, w, h, out).unwrap_or(last);
                 }
                 for (k, dir) in chain.iter().enumerate() {
                     let children = self.children(dir);
@@ -1568,14 +1675,14 @@ impl Browser {
 
     /// Filtert und sortiert die Titelliste und rechnet die Angaben darüber aus. Teuer bei großen Ordnern,
     /// darum nur über den Zwischenspeicher in [`Self::track_list`] aufgerufen.
-    fn build_list(&self, ctx: &BrowserCtx<'_>, dirs: &[PathBuf], f: &str, hist_day: Option<&crate::history::Day>, missing: &HashSet<usize>) -> ListData {
-        let entry_of = |r: &Row| hist_day.and_then(|d| d.entries.get(r.slot));
+    fn build_list(&self, ctx: &BrowserCtx<'_>, dirs: &[PathBuf], f: &str, virt: Option<&[Entry]>, missing: &HashSet<usize>) -> ListData {
+        let entry_of = |r: &Row| virt.and_then(|v| v.get(r.slot));
         let searching = !f.is_empty() || !self.adv.is_empty();
         // Alle Suchwörter müssen vorkommen, in beliebiger Reihenfolge
         let words: Vec<&str> = f.split_whitespace().collect();
         let adv = (!self.adv.is_empty()).then(|| self.adv.prepare(self.whole_words));
-        let all: Box<dyn Iterator<Item = Row>> = match hist_day {
-            Some(day) => Box::new(day.entries.iter().enumerate().map(|(slot, e)| Row { path: e.path.clone(), slot })),
+        let all: Box<dyn Iterator<Item = Row>> = match virt {
+            Some(entries) => Box::new(entries.iter().enumerate().map(|(slot, e)| Row { path: e.path.clone(), slot })),
             None => Box::new(self.tracks.iter().map(|p| Row { path: p.clone(), slot: 0 })),
         };
         let mut rows: Vec<Row> = all
@@ -1625,19 +1732,20 @@ impl Browser {
             let order = sort_order(&keys, desc);
             rows = order.iter().filter_map(|&i| rows.get(i).cloned()).collect();
         }
-        // Beim Suchen Kopien desselben Titels ausblenden (nicht in der Historie: dort sind Wiederholungen gewollt)
+        // Beim Suchen Kopien desselben Titels ausblenden (nicht in Historie und gespeicherten Playlists:
+        // dort sind Wiederholungen gewollt)
         let mut hidden_dups = 0;
-        if searching && self.hide_duplicates && hist_day.is_none() {
+        if searching && self.hide_duplicates && virt.is_none() {
             let before = rows.len();
             rows = without_duplicates(rows, |p| ctx.metas.get(p));
             hidden_dups = before - rows.len();
         }
-        let paths: Vec<PathBuf> = rows.iter().filter(|r| hist_day.is_none() || !missing.contains(&r.slot)).map(|r| r.path.clone()).collect();
+        let paths: Vec<PathBuf> = rows.iter().filter(|r| virt.is_none() || !missing.contains(&r.slot)).map(|r| r.path.clone()).collect();
         let duration = |r: &Row| ctx.metas.get(&r.path).map(|m| m.duration_secs).or_else(|| entry_of(r).map(|e| e.duration_secs));
         ListData {
             total_secs: rows.iter().filter_map(duration).sum(),
             duration_unknown: rows.iter().any(|r| duration(r).is_none()),
-            has_subfolders: hist_day.is_none() && (dirs.len() > 1 || self.tracks.iter().any(|p| p.parent() != Some(dirs[0].as_path()))),
+            has_subfolders: virt.is_none() && (dirs.len() > 1 || self.tracks.iter().any(|p| p.parent() != Some(dirs[0].as_path()))),
             missing_analysis: paths.iter().filter(|p| !analyzed(ctx, p)).count(),
             hidden_dups,
             paths,
@@ -1646,18 +1754,26 @@ impl Browser {
     }
 
     fn track_list(&mut self, ui: &mut egui::Ui, ctx: &BrowserCtx<'_>, out: &mut Vec<BrowserAction>) {
-        // Historie: ein Tag als Titelliste, ohne gewählten Tag ein Hinweis
-        let hist_day = match &self.hist {
-            Some(HistView::Day(d)) => ctx.history.day(d),
+        // Historie: ein Tag als Titelliste, ohne gewählten Tag ein Hinweis; ebenso gespeicherte Playlists
+        let vlist = match &self.hist {
+            Some(HistView::Day(d)) => ctx.history.day(d).map(|day| VList { label: day.label(), entries: &day.entries, kind: VKind::Day(&day.date) }),
+            Some(HistView::SavedList(id)) => ctx.saved.list(id).map(|l| VList { label: saved::list_label(l), entries: &l.entries, kind: VKind::Saved(&l.id) }),
             _ => None,
         };
-        if self.hist.is_some() && hist_day.is_none() {
-            self.history_intro(ui, ctx, out);
+        if self.hist.is_some() && vlist.is_none() {
+            if self.hist.as_ref().is_some_and(HistView::is_history) {
+                self.history_intro(ui, ctx, out);
+            } else {
+                self.saved_intro(ui, ctx, out);
+            }
             return;
         }
-        if hist_day.is_none() && self.selected.is_empty() {
+        if vlist.is_none() && self.selected.is_empty() {
             return;
         }
+        let hist_day = vlist.as_ref().and_then(|v| v.day());
+        let saved_id = vlist.as_ref().and_then(|v| v.saved()).map(str::to_owned);
+        let list_area = ui.max_rect();
         let dirs = self.selected.clone();
         let f = self.filter.trim().to_lowercase();
         let searching = !f.is_empty() || !self.adv.is_empty();
@@ -1666,8 +1782,8 @@ impl Browser {
         let need_all_meta = searching || self.sort.is_some_and(|(c, _)| c.needs_tags()) || self.tracks.len() <= ALL_TAGS_LIMIT;
         // Einträge der Historie, deren Datei fehlt (ausgegraut, nicht abspielbar)
         let mut missing: HashSet<usize> = HashSet::new();
-        if let Some(day) = hist_day {
-            for (i, e) in day.entries.iter().enumerate() {
+        if let Some(v) = &vlist {
+            for (i, e) in v.entries.iter().enumerate() {
                 let exists = *self.exists.entry(e.path.clone()).or_insert_with(|| e.path.is_file());
                 if !exists {
                     missing.insert(i);
@@ -1683,12 +1799,14 @@ impl Browser {
         } else if !need_all_meta {
             self.meta_requested_upto = 0;
         }
-        let entry_of = |r: &Row| hist_day.and_then(|d| d.entries.get(r.slot));
+        let entry_of = |r: &Row| vlist.as_ref().and_then(|v| v.entries.get(r.slot));
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::hash::DefaultHasher::new();
             (&dirs, &f, &self.adv, self.hide_duplicates, self.whole_words, self.sort, self.tracks_gen, self.tracks.len()).hash(&mut h);
-            hist_day.map(|d| (&d.date, d.entries.len(), missing.len())).hash(&mut h);
+            vlist.as_ref().map(|v| (v.kind.id(), v.entries.len(), missing.len())).hash(&mut h);
+            // Umsortieren ändert die Länge nicht
+            saved_id.is_some().then(|| ctx.saved.generation()).hash(&mut h);
             h.finish()
         };
         let now = ui.input(|i| i.time);
@@ -1698,7 +1816,7 @@ impl Browser {
             Some(c) => c.key != key || (c.data_gen != ctx.data_gen && now - c.built_at >= LIST_REBUILD_SECS),
         };
         if stale {
-            let data = self.build_list(ctx, &dirs, &f, hist_day, &missing);
+            let data = self.build_list(ctx, &dirs, &f, vlist.as_ref().map(|v| v.entries), &missing);
             self.list_cache = Some(ListCache { key, data_gen: ctx.data_gen, built_at: now, data: std::rc::Rc::new(data) });
         } else if self.list_cache.as_ref().is_some_and(|c| c.data_gen != ctx.data_gen) {
             // Noch gedrosselt: in einem späteren Bild nachholen, auch wenn sonst nichts neu zeichnet
@@ -1707,9 +1825,9 @@ impl Browser {
         let Some(data) = self.list_cache.as_ref().map(|c| c.data.clone()) else { return };
         let rows = &data.rows;
         let (hidden_dups, has_subfolders) = (data.hidden_dups, data.has_subfolders);
-        let total_count = hist_day.map_or(self.tracks.len(), |d| d.entries.len());
+        let total_count = vlist.as_ref().map_or(self.tracks.len(), |v| v.entries.len());
         // Pfade der Zeilen ohne fehlende Dateien: nur die lassen sich laden, vorhören, analysieren
-        let playable = |rows: &[Row]| rows.iter().filter(|r| hist_day.is_none() || !missing.contains(&r.slot)).map(|r| r.path.clone()).collect::<Vec<_>>();
+        let playable = |rows: &[Row]| rows.iter().filter(|r| vlist.is_none() || !missing.contains(&r.slot)).map(|r| r.path.clone()).collect::<Vec<_>>();
 
         if self.demo_select && rows.len() >= 4 && !self.scanning {
             self.demo_select = false;
@@ -1733,7 +1851,7 @@ impl Browser {
         let scroll_row = keys.filter(|k| k.steps != 0).and_then(|k| self.picked.step(rows, k.steps, k.extend));
         if keys.is_some_and(|k| k.enter)
             && let Some(r) = self.picked.cursor().filter(|r| rows.contains(r))
-            && (hist_day.is_none() || !missing.contains(&r.slot))
+            && (vlist.is_none() || !missing.contains(&r.slot))
         {
             out.push(if ctx.preview == Some(r.path.as_path()) { BrowserAction::StopPreview } else { BrowserAction::Preview(r.path.clone()) });
         }
@@ -1754,8 +1872,8 @@ impl Browser {
         let mut tools_w = self.head_widths.1;
         ui.horizontal(|ui| {
             let left = ui.horizontal(|ui| {
-                let folder = match (hist_day, dirs.as_slice()) {
-                    (Some(day), _) => day.label(),
+                let folder = match (&vlist, dirs.as_slice()) {
+                    (Some(v), _) => v.label.clone(),
                     (None, [one]) => dir_name(one),
                     (None, many) => trf("{} Ordner", &[&many.len()]),
                 };
@@ -1778,10 +1896,14 @@ impl Browser {
                 if !sel_rows.is_empty() {
                     ui.label(RichText::new(trf("· {} ausgewählt", &[&sel_rows.len()])).font(fonts::list(12.5)).color(theme::ink()));
                 }
-                if hist_day.is_some() {
+                if vlist.is_some() {
                     if !missing.is_empty() {
-                        ui.label(RichText::new(trf("{} nicht gefunden", &[&missing.len()])).size(12.0).color(theme::yellow()))
-                            .on_hover_text(tr("Diese Dateien gibt es nicht mehr an ihrem Platz. Sie bleiben in der Historie, lassen sich aber nicht abspielen."));
+                        let tip = if hist_day.is_some() {
+                            tr("Diese Dateien gibt es nicht mehr an ihrem Platz. Sie bleiben in der Historie, lassen sich aber nicht abspielen.")
+                        } else {
+                            tr("Diese Dateien gibt es nicht mehr an ihrem Platz. Sie bleiben in der Playlist, lassen sich aber nicht abspielen.")
+                        };
+                        ui.label(RichText::new(trf("{} nicht gefunden", &[&missing.len()])).size(12.0).color(theme::yellow())).on_hover_text(tip);
                     }
                     return;
                 }
@@ -1802,11 +1924,11 @@ impl Browser {
             });
             self.head_widths.0 = left.response.rect.width();
             if !wrap_tools {
-                tools_w = list_tools(ui, ctx, row_paths, data.missing_analysis, &sel_paths, hist_day.map(|d| d.date.as_str()), out);
+                tools_w = list_tools(ui, ctx, row_paths, data.missing_analysis, &sel_paths, vlist.is_some(), hist_day, out);
             }
         });
         if wrap_tools {
-            ui.horizontal(|ui| tools_w = list_tools(ui, ctx, row_paths, data.missing_analysis, &sel_paths, hist_day.map(|d| d.date.as_str()), out));
+            ui.horizontal(|ui| tools_w = list_tools(ui, ctx, row_paths, data.missing_analysis, &sel_paths, vlist.is_some(), hist_day, out));
         }
         self.head_widths.1 = tools_w;
 
@@ -1818,6 +1940,8 @@ impl Browser {
             ui.add_space(20.0);
             let text = if hist_day.is_some() {
                 tr("An diesem Tag ist nichts mehr eingetragen.")
+            } else if saved_id.is_some() {
+                tr("Noch leer. Titel aus der Titelliste oder aus Playlist A/B hierher ziehen.")
             } else if self.scanning {
                 tr("Suche läuft …")
             } else if !dirs.iter().all(|d| self.recursive(d)) {
@@ -1826,6 +1950,9 @@ impl Browser {
                 tr("Keine Audiodateien in diesem Ordner und seinen Unterordnern.")
             };
             ui.vertical_centered(|ui| ui.label(RichText::new(text).color(theme::faint())));
+            if let Some(id) = &saved_id {
+                self.saved_drop_zone(ui, list_area, id, true, out);
+            }
             return;
         }
 
@@ -1836,6 +1963,11 @@ impl Browser {
         let spacing = ui.spacing().item_spacing.x;
         // In der Historie vorn Uhrzeit und Player
         let hist_cols = hist_day.is_some();
+        // Gespeicherte Playlist ohne Sortierung: Ziehen auf eine Zeile fügt dort ein bzw. sortiert um
+        let reorder = saved_id.is_some() && self.sort.is_none();
+        let mut drop_at: Option<(usize, DragItem)> = None;
+        let mut drop_line: Option<(f32, egui::Rangef)> = None;
+        let mut drag_slots: Option<Vec<usize>> = None;
         let (clock_w, deck_w) = (60.0, 22.0);
         // Feste Spalten (Vorhören, Nummer, A/B, ggf. Uhrzeit und Player) samt Abständen
         let fixed_w = 30.0 + 40.0 + 80.0 + spacing * (cols.len() + 3) as f32 + if hist_cols { clock_w + deck_w + spacing * 2.0 } else { 0.0 };
@@ -1859,7 +1991,16 @@ impl Browser {
             ui.vertical_centered(|ui| ui.label(RichText::new(tr("Keine Titel passen zur Suche.")).color(theme::faint())));
             return;
         }
-        let hist_date = hist_day.map(|d| d.date.clone());
+        let remove_kind = vlist.as_ref().map(|v| v.kind.owned());
+        // Rahmen ziehen: läuft er, markiert er die Zeilen zwischen Anfang und Zeiger
+        let band_id = ui.id().with("band");
+        let mut band = crate::band::Band::load(ui.ctx(), band_id);
+        let mut band_anchor: Option<Rect> = None;
+        let mut band_first: Option<usize> = None;
+        let mut band_scrolled = false;
+        // Eine Zelle kennt nur ihren eigenen Ausschnitt; der ganze Sichtbereich stammt aus dem letzten Bild
+        let rows_clip = self.rows_clip;
+        let mut seen_clip = Rect::NOTHING;
         let picked = &mut self.picked;
         let table_id = ("tracks", self.table_gen, fill_key, &cols, hist_cols);
         ui.visuals_mut().selection.bg_fill = theme::row_selected();
@@ -1942,7 +2083,7 @@ impl Browser {
                         let r = &rows[i];
                         let path = &r.path;
                         let entry = entry_of(r);
-                        let gone = hist_cols && missing.contains(&r.slot);
+                        let gone = remove_kind.is_some() && missing.contains(&r.slot);
                         if !gone && !ctx.metas.contains_key(path) {
                             out.push(BrowserAction::ShowMeta(path.clone()));
                         }
@@ -1956,6 +2097,10 @@ impl Browser {
                         let mut hot = previewing || in_sel;
                         row.col(|ui| {
                             body_clip = body_clip.union(ui.clip_rect());
+                            // Am Rand mitscrollen (einmal je Bild, aus einer Zelle heraus erreicht es die Tabelle)
+                            if band.is_some() && !std::mem::replace(&mut band_scrolled, true) {
+                                crate::band::Band::autoscroll(ui, rows_clip);
+                            }
                             let rows_y = ui.max_rect().y_range();
                             hot |= pointer.is_some_and(|pt| rows_y.contains(pt.y) && table_x.contains(pt.x) && ui.clip_rect().y_range().contains(pt.y));
                             if hot && !gone && crate::hw::preview_button(ui, vec2(28.0, 20.0), previewing).clicked() {
@@ -2088,20 +2233,60 @@ impl Browser {
                         if resp.clicked() || resp.secondary_clicked() {
                             crate::keynav::focus(&resp.ctx, KeyList::Browser);
                         }
-                        if resp.drag_started() {
+                        if let Some(b) = band.as_mut() {
+                            band_first.get_or_insert(i);
+                            if i == b.anchor {
+                                band_anchor = Some(resp.rect);
+                            }
+                            let gap = resp.ctx.global_style().spacing.item_spacing.y / 2.0;
+                            if crate::band::Band::pointer_y(&resp.ctx, rows_clip).is_some_and(|y| resp.rect.expand2(vec2(0.0, gap)).y_range().contains(y)) {
+                                b.current = i;
+                            }
+                        }
+                        // Ziehen auf einer nicht markierten Zeile zieht einen Rahmen, auf einer markierten die Titel
+                        if resp.drag_started() && !in_sel {
+                            band = Some(crate::band::Band::begin(&resp.ctx, i, resp.rect));
+                            picked.select_only(r);
+                            crate::keynav::focus(&resp.ctx, KeyList::Browser);
+                        } else if resp.drag_started() {
                             let t = targets();
                             if !t.is_empty() {
                                 resp.dnd_set_drag_payload(DragItem::Files(t));
+                                drag_slots = Some(if in_sel { sel_rows.iter().filter(|r| !missing.contains(&r.slot)).map(|r| r.slot).collect() } else { vec![r.slot] });
                             }
                         }
-                        // In der Historie lassen sich Einträge (auch fehlende) wieder entfernen
-                        let remove = hist_date.as_ref().map(|date| {
+                        // Titel über dieser Zeile einer gespeicherten Playlist: davor oder dahinter einfügen
+                        if reorder
+                            && egui::DragAndDrop::has_payload_of_type::<DragItem>(&resp.ctx)
+                            && let Some(pt) = resp.ctx.pointer_latest_pos().filter(|pt| resp.rect.y_range().contains(pt.y) && table_x.contains(pt.x))
+                        {
+                            let lower = pt.y > resp.rect.center().y;
+                            let before = r.slot + usize::from(lower);
+                            let gap = resp.ctx.global_style().spacing.item_spacing.y / 2.0;
+                            let y = if lower { resp.rect.bottom() + gap } else { resp.rect.top() - gap };
+                            drop_line = Some((y, resp.rect.x_range()));
+                            if resp.ctx.input(|i| i.pointer.any_released())
+                                && let Some(item) = egui::DragAndDrop::take_payload::<DragItem>(&resp.ctx)
+                            {
+                                drop_at = Some((before, (*item).clone()));
+                            }
+                        }
+                        // In der Historie und in gespeicherten Playlists lassen sich Einträge (auch fehlende) entfernen
+                        let remove = remove_kind.as_ref().map(|kind| {
                             let slots = if in_sel { sel_rows.iter().map(|r| r.slot).collect() } else { vec![r.slot] };
-                            (date.clone(), slots)
+                            kind.with(slots)
                         });
                         resp.context_menu(|ui| track_menu(ui, &targets(), remove.clone(), ctx, out));
                     });
                 });
+            seen_clip = body_clip;
+            if let Some(b) = &band {
+                b.paint(ui, body_clip, band_anchor, band_first.is_some_and(|f| b.anchor < f));
+            }
+            if let Some((y, x)) = drop_line {
+                let clip = egui::Rect::from_x_y_ranges(x, body_clip.y_range().expand(2.0));
+                egui::Painter::new(ui.ctx().clone(), ui.layer_id(), clip).hline(x, y, egui::Stroke::new(2.5, theme::select_accent()));
+            }
             let stroke = egui::Stroke::new(1.5, theme::select_accent());
             for (r, above, below) in frames {
                 let clip = egui::Rect::from_x_y_ranges(r.expand(2.0).x_range(), body_clip.y_range()).intersect(ui.clip_rect());
@@ -2116,8 +2301,23 @@ impl Browser {
                 }
             }
         });
+        self.rows_clip = seen_clip;
+        if let Some(b) = band {
+            self.picked.select_range(rows, b.anchor, b.current);
+            b.store(ui.ctx(), band_id);
+        }
         if let Some(c) = sort_click {
             self.click_sort(c, out);
+        }
+        if let Some(id) = &saved_id {
+            if let Some(slots) = drag_slots {
+                self.saved_drag = Some((id.clone(), slots));
+            }
+            match drop_at {
+                Some((before, item)) => self.saved_dropped(id, item, Some(before), out),
+                // Unter den Zeilen oder sortiert: ans Ende
+                None => self.saved_drop_zone(ui, list_area, id, drop_line.is_none(), out),
+            }
         }
         // Spaltenwahl: Rechtsklick auf den Kopf oder Taste „Spalten“; bleibt beim Anhaken offen
         if let Some(h) = header_resp {
@@ -2353,11 +2553,12 @@ pub const ANALYZE_HINT: &str = "Tempo und Tonart im Hintergrund neu ermitteln, a
 /// Tasten über der Titelliste (Analysieren, in Playlist A/B), rechtsbündig. Liefert die belegte Breite.
 /// `history` = Datum, wenn ein Tag der Historie gezeigt wird (dann gibt es „Wiederherstellen“).
 /// `rows_missing_analysis` = Titel der Liste ohne bekannte BPM oder Tonart (vorberechnet, die Liste kann sehr lang sein).
-fn list_tools(ui: &mut egui::Ui, ctx: &BrowserCtx<'_>, rows: &[PathBuf], rows_missing_analysis: usize, sel_rows: &[PathBuf], history: Option<&str>, out: &mut Vec<BrowserAction>) -> f32 {
+#[allow(clippy::too_many_arguments)]
+fn list_tools(ui: &mut egui::Ui, ctx: &BrowserCtx<'_>, rows: &[PathBuf], rows_missing_analysis: usize, sel_rows: &[PathBuf], virt: bool, history: Option<&str>, out: &mut Vec<BrowserAction>) -> f32 {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().interact_size.y = theme::CTRL_H;
         // Mit Auswahl gelten die Tasten nur für die ausgewählten Titel
-        let (paths, label) = match (sel_rows.is_empty(), history.is_some()) {
+        let (paths, label) = match (sel_rows.is_empty(), virt) {
             (false, _) => (sel_rows, "Auswahl in Playlist {}"),
             (true, false) => (rows, "Ordner in Playlist {}"),
             (true, true) => (rows, "Alle in Playlist {}"),
@@ -2388,7 +2589,7 @@ fn list_tools(ui: &mut egui::Ui, ctx: &BrowserCtx<'_>, rows: &[PathBuf], rows_mi
         } else {
             tr("Tags der ausgewählten Titel online ergänzen (erst Übersicht, dann schreiben)")
         };
-        if ui.add_enabled(!paths.is_empty() && history.is_none(), Button::new(tr("Tags online"))).on_hover_text(tip).clicked() {
+        if ui.add_enabled(!paths.is_empty() && !virt, Button::new(tr("Tags online"))).on_hover_text(tip).clicked() {
             out.push(BrowserAction::OnlineTags(paths.to_vec()));
         }
         let tip = if sel_rows.is_empty() { tr(POPULARITY_HINT) } else { tr("Wie oft die ausgewählten Titel bei ListenBrainz gehört werden, im Vergleich zum größten Hit des Albums. Gefragt wird mit Interpret und Titel.") };
@@ -2408,10 +2609,15 @@ fn list_tools(ui: &mut egui::Ui, ctx: &BrowserCtx<'_>, rows: &[PathBuf], rows_mi
 /// Eintrag im Ordnerbaum, ausgewählt mit Rahmen in der Auswahlfarbe. Selbst gezeichnet mit fester Größe:
 /// Der egui-Button bekommt beim Überfahren einen Rahmen, der den Text um einen Punkt verschiebt.
 fn tree_button(ui: &mut egui::Ui, text: &str, selected: bool) -> egui::Response {
+    tree_button_drag(ui, text, selected, false)
+}
+
+/// Wie [`tree_button`], mit `drag` auch zum Ziehen (gespeicherte Playlists und ihre Ordner).
+fn tree_button_drag(ui: &mut egui::Ui, text: &str, selected: bool, drag: bool) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(text.to_owned(), fonts::list(12.5), theme::dim());
     let pad = ui.spacing().button_padding;
     let size = vec2(galley.size().x + 2.0 * pad.x, (galley.size().y + 2.0 * pad.y).max(ui.spacing().interact_size.y));
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(size, if drag { Sense::click_and_drag() } else { Sense::click() });
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         let hovered = resp.hovered();
@@ -2728,12 +2934,21 @@ pub fn rating_menu(ui: &mut egui::Ui, current: Option<u8>) -> Option<u8> {
     chosen
 }
 
-fn track_menu(ui: &mut egui::Ui, paths: &[PathBuf], remove: Option<(String, Vec<usize>)>, ctx: &BrowserCtx<'_>, out: &mut Vec<BrowserAction>) {
+fn track_menu(ui: &mut egui::Ui, paths: &[PathBuf], remove: Option<Remove>, ctx: &BrowserCtx<'_>, out: &mut Vec<BrowserAction>) {
     let mut act = None;
-    if let Some((date, slots)) = remove {
-        let label = if slots.len() > 1 { trf("{} Einträge aus der Historie entfernen", &[&slots.len()]) } else { tr("Aus der Historie entfernen").to_owned() };
+    if let Some(remove) = remove {
+        let (label, action) = match remove {
+            Remove::Day(date, slots) => (
+                if slots.len() > 1 { trf("{} Einträge aus der Historie entfernen", &[&slots.len()]) } else { tr("Aus der Historie entfernen").to_owned() },
+                BrowserAction::HistoryRemove { date, slots },
+            ),
+            Remove::Saved(id, slots) => (
+                if slots.len() > 1 { trf("{} Einträge aus der Playlist entfernen", &[&slots.len()]) } else { tr("Aus der Playlist entfernen").to_owned() },
+                BrowserAction::SavedRemove { id, slots },
+            ),
+        };
         if ui.button(label).clicked() {
-            act = Some(BrowserAction::HistoryRemove { date, slots });
+            act = Some(action);
         }
         if !paths.is_empty() {
             ui.separator();
