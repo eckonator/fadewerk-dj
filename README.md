@@ -100,6 +100,11 @@ view; otherwise in the live view. The choice is remembered.
 
 - **LED meters** (A, main, B; on wider windows the main meter adds a spectrum of up to ten octave bands),
   channel faders, master, crossfader and a **3-band EQ per deck** (isolator, −26 to +6 dB) with kill buttons.
+- **Sound EQ for the room** (Settings → Audio): six bands from 60 Hz to 15 kHz for the speakers only, to tame a
+  booming hall or help small speakers; presets for rooms (booming hall, small speakers, outdoors, speech, quiet
+  background) and styles (dance, rock, pop, schlager, classical), plus your own saved under a name. Headphones
+  and recording stay untouched; the level drops by the largest boost so nothing clips. The EQ lamp next to the
+  master fader switches it off and on to compare.
 - Below the crossfader, tabs for **pads**, **headphones**, **curve** (crossfade curve and fade time) and
   **motor**; at most one is open, click it again to close it.
 - Right-click or double-click resets any fader to its default; with the mouse over a fader or knob, the

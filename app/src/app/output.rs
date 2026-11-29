@@ -4,6 +4,40 @@
 use super::*;
 
 impl FadeWerkDjApp {
+    /// Klangregelung an die Engine (Start, Gerätewechsel, jede Änderung).
+    pub(super) fn push_master_eq(&mut self) {
+        self.ctl.send(Command::SetMasterEq { on: self.settings.master_eq_on, gains: self.settings.master_eq });
+    }
+
+    /// Änderung aus den Einstellungen: neue Pegel/Voreinstellung, eigene speichern oder löschen.
+    pub(super) fn master_eq_edit(&mut self, e: crate::master_eq_ui::EqEdit) {
+        use crate::master_eq_ui::{EqEdit, EqPreset};
+        let s = &mut self.settings;
+        match e {
+            EqEdit::Set { gains, preset } => {
+                s.master_eq = gains;
+                s.master_eq_preset = preset;
+                // Wer an der Kurve dreht, will sie hören
+                s.master_eq_on = true;
+            }
+            EqEdit::Save(name) => {
+                let gains = s.master_eq;
+                match s.master_eq_custom.iter_mut().find(|p| p.name == name) {
+                    Some(p) => p.gains = gains,
+                    None => s.master_eq_custom.push(EqPreset { name: name.clone(), gains }),
+                }
+                s.master_eq_preset = format!("eigen:{name}");
+            }
+            EqEdit::Delete(name) => {
+                s.master_eq_custom.retain(|p| p.name != name);
+                if s.master_eq_preset == format!("eigen:{name}") {
+                    s.master_eq_preset = String::new();
+                }
+            }
+        }
+        self.push_master_eq();
+    }
+
     /// Bringt die Engine auf den Stand der Oberfläche (Start und nach einem Gerätewechsel).
     pub(super) fn push_mixer_state(&mut self) {
         self.ctl.send(Command::SetCrossfader(self.crossfader));
@@ -22,6 +56,7 @@ impl FadeWerkDjApp {
         self.ctl.send(Command::SetHeadMix(self.head_mix));
         self.ctl.send(Command::SetHeadMode(self.head_mode));
         self.ctl.send(Command::SetLimiter(self.settings.limiter));
+        self.push_master_eq();
         self.push_mic_settings();
         for d in 0..2 {
             let v = &self.decks[d];

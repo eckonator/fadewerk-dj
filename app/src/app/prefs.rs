@@ -92,6 +92,11 @@ impl FadeWerkDjApp {
                 self.settings.limiter = on;
                 self.ctl.send(Command::SetLimiter(on));
             }
+            SettingsAction::MasterEqOn(on) => {
+                self.settings.master_eq_on = on;
+                self.push_master_eq();
+            }
+            SettingsAction::MasterEq(e) => self.master_eq_edit(e),
             SettingsAction::RecordFormat(f) => self.settings.record_format = f,
             SettingsAction::RecordPickDir => {
                 let start = self.settings.record_dir.clone().unwrap_or_else(crate::recorder::default_dir);

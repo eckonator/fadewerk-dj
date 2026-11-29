@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use crate::headlink::HeadReceiver;
 use crate::mic::Talkover;
 use crate::limiter::Limiter;
+use crate::master_eq::MasterEq;
 use crate::atomic::{AtomicF32, AtomicF64};
 use crate::deck::Deck;
 use crate::eq::Eq;
@@ -69,6 +70,9 @@ pub enum Command {
     SetMasterVolume(f32),
     /// Limiter auf dem Master an oder aus.
     SetLimiter(bool),
+    /// Klangregelung auf dem Lautsprecherweg: an/aus und Pegel der sechs Bänder in dB
+    /// (siehe [`crate::master_eq`]; Kopfhörer und Aufnahme bleiben unverändert).
+    SetMasterEq { on: bool, gains: [f32; crate::master_eq::BANDS] },
     /// Mikrofon anschließen (`None` = aus). Das Signal kommt aus dem Takt des Eingabegeräts.
     SetMic(Option<HeadReceiver>),
     /// Mikrofonpegel als Faktor.
@@ -110,6 +114,7 @@ impl Command {
             | SetFxVolume(x)
             | SetMicGain(x) => f(*x),
             SetTalkover { depth, .. } => f(*depth),
+            SetMasterEq { gains, .. } => gains.iter().all(|&x| f(x)),
             SetCurve(Curve::Custom(pts)) => pts.iter().all(|&x| f(x)),
             SetMotor(m) => f(m.spin_up_secs) && f(m.spin_down_secs),
             _ => true,
@@ -270,6 +275,7 @@ pub struct Engine {
     sampler: Sampler,
     test_tone: TestTone,
     limiter: Limiter,
+    master_eq: MasterEq,
     mic: Option<HeadReceiver>,
     /// Mikrofon dieses Blocks, verschachtelt L/R.
     mic_buf: Vec<f32>,
@@ -326,6 +332,7 @@ impl Engine {
             sampler: Sampler::default(),
             test_tone: TestTone::default(),
             limiter: Limiter::new(sample_rate),
+            master_eq: MasterEq::new(sample_rate),
             mic: None,
             mic_buf: vec![0.0; 2 * CHUNK],
             mic_gain: 1.0,
@@ -413,6 +420,7 @@ impl Engine {
             SetHeadVolume(v) => self.head_volume = v.clamp(0.0, 1.0),
             SetMasterVolume(v) => self.master_volume = v.clamp(0.0, 1.0),
             SetLimiter(on) => self.limiter.set_on(on),
+            SetMasterEq { on, gains } => self.master_eq.set(on, gains),
             SetMic(m) => {
                 self.mic = m;
                 self.mic_buf.fill(0.0);
@@ -473,6 +481,7 @@ impl Engine {
                 mic.render(&mut self.mic_buf[..2 * n], 2);
             }
 
+            self.master_eq.begin_block(n);
             // Crossfader gegen Knacksen glätten: höchstens ein voller Weg in 20 ms
             let max_step = 2.0 * n as f32 / (0.02 * rate);
             let xf0 = self.xf;
@@ -502,8 +511,12 @@ impl Engine {
                 let mix = [0, 1].map(|c| (ca[c] * ga + cb[c] * gb + fxm[c]) * duck + mic);
                 // Limiter vor Master-Lautstärke und Aufnahme
                 let mix = self.limiter.process(mix);
+                // Klangregelung nur für die Lautsprecher; Kopfhörer (MST-Anteil) und Aufnahme hören ohne
+                let speakers = self.master_eq.process(mix);
+                let mut plain = [0.0f32; 2];
                 for c in 0..2 {
-                    master[c] = mix[c] * self.master_volume + tone_master;
+                    master[c] = speakers[c] * self.master_volume + tone_master;
+                    plain[c] = mix[c] * self.master_volume + tone_master;
                     // Vorhören greift vor Kanalfader und Crossfader ab
                     if self.pfl[0] { cue[c] += a[c]; }
                     if self.pfl[1] { cue[c] += b[c]; }
@@ -519,8 +532,8 @@ impl Engine {
                     self.spectrum.push(0.5 * (master[0] + master[1]));
                 }
                 let head = [
-                    (cue[0] * (1.0 - self.head_mix) + master[0] * self.head_mix) * self.head_volume + tone_head,
-                    (cue[1] * (1.0 - self.head_mix) + master[1] * self.head_mix) * self.head_volume + tone_head,
+                    (cue[0] * (1.0 - self.head_mix) + plain[0] * self.head_mix) * self.head_volume + tone_head,
+                    (cue[1] * (1.0 - self.head_mix) + plain[1] * self.head_mix) * self.head_volume + tone_head,
                 ];
                 write_frame(&mut block[i * channels..(i + 1) * channels], self.head_mode, master, head);
                 if self.head_mode == HeadMode::Device

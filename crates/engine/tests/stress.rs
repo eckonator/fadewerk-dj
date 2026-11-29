@@ -63,7 +63,7 @@ fn track(rng: &mut Rng) -> Arc<TrackAudio> {
 fn random_command(rng: &mut Rng) -> Command {
     let deck = rng.below(3) as usize;
     let d2 = rng.below(2) as usize;
-    match rng.below(36) {
+    match rng.below(37) {
         // Kleine Kennungen, damit `Complete` oft auf den geladenen Titel trifft
         0 => Command::Load { deck, id: rng.below(3), track: track(rng), keep_playing: rng.below(2) == 0, start_secs: rng.f(0.0, 2.0) as f64 },
         1 => Command::Complete { deck, id: rng.below(3), track: track(rng) },
@@ -107,6 +107,7 @@ fn random_command(rng: &mut Rng) -> Command {
         32 => Command::TestTone { to_master: rng.below(2) == 0 },
         33 => Command::SetFilter { deck: d2, value: rng.f(-1.5, 1.5) },
         34 => Command::SetRecording(rng.below(2) == 0),
+        35 => Command::SetMasterEq { on: rng.below(2) == 0, gains: [0; 6].map(|_| rng.f(-20.0, 20.0)) },
         _ => Command::SetHeadVolume(rng.f(0.0, 1.0)),
     }
 }

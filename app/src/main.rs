@@ -29,6 +29,7 @@ mod diagnose;
 mod i18n;
 mod keynav;
 mod lock;
+mod master_eq_ui;
 mod meter;
 mod midi;
 mod mixer_ui;

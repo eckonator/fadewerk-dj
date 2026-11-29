@@ -14,6 +14,7 @@ pub mod eq;
 pub mod filter;
 pub mod headlink;
 pub mod limiter;
+pub mod master_eq;
 pub mod mic;
 pub mod mixer;
 pub mod motor;

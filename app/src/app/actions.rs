@@ -230,6 +230,14 @@ impl FadeWerkDjApp {
             MixerAction::EqKill { deck, band, on } => self.eq_kill[deck][band] = on,
             MixerAction::Record => self.toggle_recording(now),
             MixerAction::Mic => self.toggle_mic(now),
+            MixerAction::MasterEq => {
+                self.settings.master_eq_on = !self.settings.master_eq_on;
+                self.push_master_eq();
+                self.save_due = Some(now + 1.0);
+                let text = if self.settings.master_eq_on { tr("Klangregelung an") } else { tr("Klangregelung aus") };
+                self.notify(text, now);
+            }
+            MixerAction::MasterEqSettings => self.settings_ui.open_at("audio"),
             MixerAction::Fx { slot, to_master } => self.trigger_fx(slot, to_master, now),
             MixerAction::FxVolume(v) => {
                 self.fx_volume = v;

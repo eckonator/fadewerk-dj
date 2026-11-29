@@ -156,6 +156,12 @@ pub struct Settings {
     pub keep_awake: bool,
     /// Limiter auf dem Master: Spitzen werden abgesenkt statt abgeschnitten.
     pub limiter: bool,
+    /// Klangregelung (nur Lautsprecher, siehe `master_eq_ui`): an/aus, Pegel der sechs Bänder in dB, gewählte
+    /// Voreinstellung (Schlüssel, „eigen:Name“ oder leer = von Hand) und eigene Voreinstellungen.
+    pub master_eq_on: bool,
+    pub master_eq: [f32; fw_engine::master_eq::BANDS],
+    pub master_eq_preset: String,
+    pub master_eq_custom: Vec<crate::master_eq_ui::EqPreset>,
     /// Mikrofon (cpal-Kennung); `None` = Standardeingang.
     pub mic_device: Option<String>,
     /// Mikrofonpegel als Faktor (1 = unverändert).
@@ -245,6 +251,10 @@ impl Default for Settings {
             midi_bindings: Vec::new(),
             keep_awake: true,
             limiter: true,
+            master_eq_on: false,
+            master_eq: [0.0; fw_engine::master_eq::BANDS],
+            master_eq_preset: "natur".into(),
+            master_eq_custom: Vec::new(),
             mic_device: None,
             mic_gain: 1.0,
             talkover: true,
@@ -388,6 +398,11 @@ impl Settings {
             }
             self.lite_rev = 1;
         }
+        crate::master_eq_ui::sanitize(&mut self.master_eq);
+        for p in &mut self.master_eq_custom {
+            crate::master_eq_ui::sanitize(&mut p.gains);
+        }
+        self.master_eq_custom.retain(|p| !p.name.trim().is_empty());
         // PIN nur in der Form von `lock::pin_hash`; sonst ließe sich die Oberfläche nie mehr entsperren
         if self.lock_pin.as_ref().is_some_and(|h| h.len() != 16 || !h.bytes().all(|b| b.is_ascii_hexdigit())) {
             self.lock_pin = None;

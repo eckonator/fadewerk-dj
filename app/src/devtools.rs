@@ -16,6 +16,7 @@
 //! - `FW_FADE_AT=<s>` drückt nach so vielen Sekunden FADE (Übergang im Takt testen, mit `FW_AUTOSYNC=1`).
 //! - `FW_SUGGEST=1` schlägt für alle Demo-Titel FadeWerk-Bereiche vor (mit `FW_FADEWERK=edit` im offenen Editor zu sehen).
 //! - `FW_HISTORY=1` legt in der Demo zwei Beispieltage der Historie an (einer mit fehlender Datei) und öffnet den neueren.
+//! - `FW_EQ=dance` schaltet die Klangregelung mit dieser Voreinstellung ein (Schlüssel aus `master_eq_ui`).
 //! - `FW_SAVED=1` legt in der Demo gespeicherte Playlists in Ordnern an und öffnet eine (`FW_SAVED=ordner`: einen Ordner).
 //! - `FW_BPM=1` ermittelt in der Demo die fehlenden BPM des Startordners (Ergebnis in `bpm.json`, mit `FW_PERSIST=1`).
 //! - `FW_SEARCH="genre=Rock,year=1980-1989"` öffnet die erweiterte Suche mit diesen Feldern.

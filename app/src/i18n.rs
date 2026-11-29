@@ -421,6 +421,33 @@ fn en(de: &str) -> Option<&'static str> {
         "Set vom {}" => "Set from {}",
         "Gespeichert unter „Plattenkisten“: {} Titel" => "Saved under “Crates”: {} tracks",
         "Merkliste" => "Bookmarks",
+        // Klangregelung
+        "Klangregelung an: zum Vergleichen ausschalten (Rechtsklick: einstellen)" => "Sound EQ on: switch off to compare (right-click: adjust)",
+        "Klangregelung aus: einschalten (Rechtsklick: einstellen unter Einstellungen → Audio)" => "Sound EQ off: switch on (right-click: adjust under Settings → Audio)",
+        "Eigene Einstellung" => "Custom setting",
+        "Raum und Anlage" => "Room and sound system",
+        "Alle Bänder auf 0 dB (Natürlich)" => "All bands to 0 dB (Natural)",
+        "Speichern unter …" => "Save as …",
+        "Die jetzige Einstellung als eigene Voreinstellung merken, etwa für einen bestimmten Saal" => "Keep the current setting as your own preset, e.g. for a particular hall",
+        "Name, z. B. Bürgerhaus" => "Name, e.g. Town hall",
+        "Ziehen, Mausrad oder Pfeiltasten; Doppelklick = 0 dB" => "Drag, mouse wheel or arrow keys; double-click = 0 dB",
+        "„{}“ löschen" => "Delete “{}”",
+        "Klangregelung" => "Sound EQ",
+        "Passt den Klang an Raum und Anlage an, etwa wenn ein Saal dröhnt oder die Boxen wenig Bass haben. Wirkt nur auf die Lautsprecher, nicht auf Kopfhörer und Aufnahme. Damit nichts übersteuert, wird um die stärkste Anhebung leiser geregelt. Im Mixer schaltet das Lämpchen EQ sie zum Vergleichen aus und ein." => "Adapts the sound to the room and sound system, e.g. when a hall booms or the speakers lack bass. Affects the speakers only, not headphones or recording. To avoid overload, the level is lowered by the largest boost. In the mixer, the EQ lamp switches it off and on to compare.",
+        "Sechs Bänder für die Lautsprecher" => "Six bands for the speakers",
+        "Klangregelung an" => "Sound EQ on",
+        "Klangregelung aus" => "Sound EQ off",
+        "Natürlich" => "Natural",
+        "Dröhnender Saal" => "Booming hall",
+        "Kleine Lautsprecher" => "Small speakers",
+        "Draußen" => "Outdoors",
+        "Sprache / Durchsage" => "Speech / announcements",
+        "Leise im Hintergrund" => "Quiet background",
+        "Dance" => "Dance",
+        "Rock" => "Rock",
+        "Pop" => "Pop",
+        "Schlager" => "Schlager",
+        "Klassik" => "Classical",
         "Als feste Kiste speichern" => "Save as fixed crate",
         "Legt eine normale Kiste mit den Titeln an, die jetzt gefunden werden (etwa zum Exportieren oder Umsortieren)" => "Creates a normal crate with the tracks found right now (e.g. to export or reorder them)",
         "Intelligente Kiste: Klick zeigt die Titel, die jetzt zu Ordnern und Filtern passen" => "Smart crate: click to show the tracks that match its folders and filters right now",
@@ -1324,6 +1351,7 @@ mod tests {
             .chain(crate::fx::BUILTIN_NAMES)
             .chain(crate::fx_icons::FxIcon::ALL.iter().map(|i| i.name()))
             .chain(crate::mixer_ui::CenterTab::ALL.iter().map(|t| t.label()))
+            .chain(crate::master_eq_ui::builtin_names())
             .chain(["Titel"]);
         for n in names {
             assert!(en(n).is_some(), "Englische Übersetzung fehlt: {n:?}");
