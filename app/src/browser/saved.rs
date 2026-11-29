@@ -156,9 +156,13 @@ impl Browser {
         };
         let mut root_resp = None;
         let selected = self.hist == Some(HistView::SavedRoot);
+        let open = state.is_open();
+        let mut spring_open = false;
         state
             .show_header(ui, |ui| {
-                root_resp = Some(super::tree_button_drag(ui, &format!("{LISTS_ICON} {}", tr("Plattenkisten")), selected, false));
+                let resp = super::tree_button_drag(ui, &format!("{LISTS_ICON} {}", tr("Plattenkisten")), selected, false);
+                spring_open = !open && spring(&resp);
+                root_resp = Some(resp);
             })
             .body(|ui| {
                 // Merkliste immer zuoberst
@@ -172,6 +176,9 @@ impl Browser {
                 }
                 self.saved_nodes(ui, ctx, ctx.saved.tree(), None, &expand, out);
             });
+        if spring_open {
+            open_collapsing(ui.ctx(), id);
+        }
         if let Some(resp) = root_resp
             && self.saved_root_input(resp, ctx, out)
         {
@@ -191,10 +198,13 @@ impl Browser {
                         state.set_open(true);
                     }
                     let selected = self.hist.as_ref() == Some(&HistView::SavedFolder(id.clone()));
+                    let open = state.is_open();
+                    let mut spring_open = false;
                     state
                         .show_header(ui, |ui| {
                             if !self.rename_field(ui, id, out) {
                                 let resp = super::tree_button_drag(ui, &format!("{FOLDER_ICON} {}", folder_label(name)), selected, true);
+                                spring_open = !open && spring(&resp);
                                 self.node_input(resp, ctx, node, parent, out);
                             }
                         })
@@ -204,6 +214,9 @@ impl Browser {
                             }
                             self.saved_nodes(ui, ctx, children, Some(id), expand, out);
                         });
+                    if spring_open {
+                        open_collapsing(ui.ctx(), key);
+                    }
                 }
                 Node::List { id } => {
                     let Some(list) = ctx.saved.list(id) else { continue };
@@ -267,6 +280,9 @@ impl Browser {
                     };
                     let open = next.is_some_and(|n| n == node.id());
                     let resp = column_item(ui, &label, selected, open, folder_node).interact(Sense::drag());
+                    if folder_node && !open && spring(&resp) {
+                        self.hist = Some(HistView::SavedFolder(node.id().to_owned()));
+                    }
                     self.node_input(resp, ctx, node, *folder, out);
                 }
             }));
@@ -702,6 +718,49 @@ pub(super) fn crate_menu(ui: &mut egui::Ui, saved: &crate::saved_lists::SavedLis
             }
         }
     }
+}
+
+/// So lange muss man beim Ziehen über einem zugeklappten Ordner verweilen, bis er aufspringt (wie im Finder).
+const SPRING_SECS: f64 = 0.6;
+
+/// Aufspringende Ordner: Wird gerade etwas gezogen (Titel, Kiste, Ordner) und verweilt der Zeiger über `resp`,
+/// leuchtet der Eintrag auf und liefert nach [`SPRING_SECS`] einmal `true`.
+pub(super) fn spring(resp: &egui::Response) -> bool {
+    let ctx = &resp.ctx;
+    let key = resp.id.with("spring");
+    if !dragging(ctx) || !resp.contains_pointer() {
+        ctx.data_mut(|d| d.remove::<f64>(key));
+        return false;
+    }
+    let now = ctx.input(|i| i.time);
+    let since = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(key, || now));
+    let t = ((now - since) / SPRING_SECS).min(1.0) as f32;
+    // Füllt sich von links, bis der Ordner aufspringt
+    let c = theme::select_accent();
+    let p = ctx.layer_painter(resp.layer_id);
+    let mut fill = resp.rect;
+    fill.set_width(resp.rect.width() * t);
+    p.rect_filled(fill, 4.0, c.gamma_multiply(0.18));
+    p.rect_stroke(resp.rect, 4.0, egui::Stroke::new(1.5, c.gamma_multiply(0.8)), egui::StrokeKind::Inside);
+    if t >= 1.0 {
+        ctx.data_mut(|d| d.remove::<f64>(key));
+        return true;
+    }
+    ctx.request_repaint_after(std::time::Duration::from_millis(30));
+    false
+}
+
+/// Wird gerade ein Titel, eine Kiste oder ein Ordner gezogen?
+pub(super) fn dragging(ctx: &egui::Context) -> bool {
+    egui::DragAndDrop::has_payload_of_type::<DragItem>(ctx) || egui::DragAndDrop::has_payload_of_type::<NodeDrag>(ctx)
+}
+
+/// Klappt einen Eintrag im Baum auf (Kennung wie bei `CollapsingState::load_with_default_open`).
+fn open_collapsing(ctx: &egui::Context, id: egui::Id) {
+    let mut st = egui::collapsing_header::CollapsingState::load_with_default_open(ctx, id, false);
+    st.set_open(true);
+    st.store(ctx);
+    ctx.request_repaint();
 }
 
 /// Vorschlag für den Namen einer neuen intelligenten Kiste aus ihren Filtern, etwa „Genre: Rock · Jahr: 1980–1989“.
