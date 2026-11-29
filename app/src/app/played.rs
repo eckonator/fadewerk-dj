@@ -32,6 +32,7 @@ impl FadeWerkDjApp {
                 duration_secs: meta.duration_secs,
                 played_at: Some(at.strftime("%Y-%m-%dT%H:%M:%S").to_string()),
                 deck: Some(d as u8),
+                fade: None,
             };
             log::info!("Historie: {} – {}", entry.artist, entry.title);
             self.history.record(entry);

@@ -1541,7 +1541,7 @@ impl eframe::App for FadeWerkDjApp {
             fade: &fade_model,
             transition: &transition,
             playlists: &self.playlists,
-            info: playlist_ui::TrackInfo { metas: &self.metas, bpms: &self.bpms, keys: &self.keys, ratings: &self.ratings, grids: &self.grids, reference: key_ref_track, harmonic, compact },
+            info: playlist_ui::TrackInfo { metas: &self.metas, bpms: &self.bpms, keys: &self.keys, ratings: &self.ratings, grids: &self.grids, reference: key_ref_track, harmonic, compact, saved: &self.saved },
             has: [self.decks[0].loaded_id != 0, self.decks[1].loaded_id != 0],
             playing: [self.ctl.shared.decks[0].is_playing(), self.ctl.shared.decks[1].is_playing()],
             preview: self.preview.as_ref().filter(|p| p.clip.is_none()).map(|p| p.path.as_path()),

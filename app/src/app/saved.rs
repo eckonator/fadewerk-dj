@@ -2,27 +2,174 @@
 //! Gespeicherte Playlists: gezogene Titel aufnehmen.
 
 use super::*;
+use crate::browser::SavedLoad;
+use crate::fadewerk::TrackFade;
 
 impl FadeWerkDjApp {
     /// Titel auf eine gespeicherte Playlist gezogen (aus Titelliste, Historie oder Playlist A/B):
     /// als Einträge vor `at` einfügen (`None` = ans Ende).
     pub(super) fn drop_on_saved(&mut self, id: &str, item: DragItem, at: Option<usize>, now: f64) {
-        let paths: Vec<PathBuf> = match item {
-            DragItem::Files(paths) => paths,
-            DragItem::Row { list, index } => self.playlists[list].entries.get(index).cloned().into_iter().collect(),
-            DragItem::Rows { list, indices } => indices.iter().filter_map(|&i| self.playlists[list].entries.get(i).cloned()).collect(),
+        let entries: Vec<Entry> = match item {
+            DragItem::Files(paths) => paths.into_iter().map(|p| self.saved_entry(p)).collect(),
+            DragItem::Row { list, index } => self.entries_from_playlist(list, &[index]),
+            DragItem::Rows { list, indices } => self.entries_from_playlist(list, &indices),
+            // Andere gespeicherte Playlist hineingezogen: ihre Einträge (mit Fades) kommen dazu
+            DragItem::Saved(src) if src != id => self.saved.list(&src).map(|l| l.entries.clone()).unwrap_or_default(),
+            DragItem::Saved(_) => return,
         };
-        if paths.is_empty() {
+        if entries.is_empty() {
             return;
         }
-        let entries: Vec<Entry> = paths.into_iter().map(|p| self.saved_entry(p)).collect();
         let n = self.saved.insert(id, at, entries);
         let name = self.saved.name(id).unwrap_or_default().to_owned();
         self.notify(trf("{} Titel in „{}“ aufgenommen", &[&n, &name]), now);
     }
 
+    /// Einträge aus Playlist A/B samt Fade-Bereichen und Seite.
+    pub(super) fn entries_from_playlist(&self, list: usize, indices: &[usize]) -> Vec<Entry> {
+        indices
+            .iter()
+            .filter_map(|&i| {
+                let p = self.playlists[list].entries.get(i)?.clone();
+                let fade = self.playlists[list].fade(i);
+                Some(Entry { fade: (!fade.is_empty()).then_some(fade), deck: Some(list as u8), ..self.saved_entry(p) })
+            })
+            .collect()
+    }
+
+    /// Vorhandene Titel einer gespeicherten Playlist mit Fade-Bereichen und Seite (bei Sets).
+    pub(super) fn saved_items(&self, id: &str) -> Vec<(PathBuf, TrackFade, Option<usize>)> {
+        let Some(l) = self.saved.list(id) else { return Vec::new() };
+        l.entries
+            .iter()
+            .filter(|e| e.path.is_file())
+            .map(|e| (e.path.clone(), e.fade.unwrap_or_default(), e.deck.map(usize::from).filter(|d| *d < 2)))
+            .collect()
+    }
+
+    /// Lädt eine gespeicherte Playlist auf Playlist A/B: anhängen oder ersetzen, auf eine Seite, abwechselnd
+    /// verteilt oder (Set) jeder Titel auf seine Seite. Ersetzen lässt einen laufenden Titel stehen; steht der
+    /// Player, wird der erste neue Titel gleich bereitgelegt.
+    pub(super) fn load_saved(&mut self, id: &str, how: SavedLoad, now: f64) {
+        let items = self.saved_items(id);
+        let name = self.saved.name(id).unwrap_or_default().to_owned();
+        if items.is_empty() {
+            self.notify(trf("„{}“: keine der Dateien ist zu finden", &[&name]), now);
+            return;
+        }
+        // Verteilen beginnt mit dem Player, der als Nächstes einblendet: spielt A, ist B dran
+        let st = &self.ctl.shared.decks;
+        let start = usize::from(st[0].is_playing() && !st[1].is_playing());
+        let mut split: [Vec<(PathBuf, TrackFade)>; 2] = Default::default();
+        let mut next = start;
+        let mut alternate = || {
+            next += 1;
+            (next - 1) % 2
+        };
+        for (p, f, deck) in items {
+            let d = match how {
+                SavedLoad::Append(d) | SavedLoad::Replace(d) => d,
+                SavedLoad::Distribute { .. } => alternate(),
+                SavedLoad::Set { .. } => deck.unwrap_or_else(&mut alternate),
+            };
+            split[d].push((p, f));
+        }
+        let replace = match how {
+            SavedLoad::Append(_) => false,
+            SavedLoad::Replace(_) => true,
+            SavedLoad::Distribute { replace } | SavedLoad::Set { replace } => replace,
+        };
+        let counts = [split[0].len(), split[1].len()];
+        for (d, items) in split.into_iter().enumerate() {
+            let target = match how {
+                SavedLoad::Append(t) | SavedLoad::Replace(t) => t == d,
+                _ => true,
+            };
+            if !target {
+                continue;
+            }
+            let playing = self.has_track(d) && self.ctl.shared.decks[d].is_playing();
+            if replace {
+                self.playlists[d].clear_keep(playing);
+            }
+            let first = self.playlists[d].entries.len();
+            let any = !items.is_empty();
+            self.playlists[d].insert_with_fades(first, items);
+            if replace && !playing && any {
+                self.load_index(d, first, false, false);
+            } else if any {
+                self.fill_if_empty(d, first);
+            }
+        }
+        self.notify(trf("„{}“: {} Titel in Playlist A, {} in B", &[&name, &counts[0], &counts[1]]), now);
+    }
+
+    /// Speichert Playlist A oder B (`Some`) bzw. beide als Set als neue gespeicherte Playlist und zeigt sie
+    /// im Ordnerbrowser mit dem Namen zum Überschreiben.
+    pub(super) fn save_as_saved(&mut self, which: Option<usize>, now: f64) {
+        let date = crate::history::now_local().strftime("%d.%m.%Y").to_string();
+        let (name, entries, set) = match which {
+            Some(d) => {
+                let n = self.playlists[d].entries.len();
+                (trf("Playlist {} vom {}", &[&theme::deck_letter(d), &date]), self.entries_from_playlist(d, &(0..n).collect::<Vec<_>>()), false)
+            }
+            None => {
+                // Abwechselnd A, B, A … wie gespielt wird; übrige hinten an
+                let lists: [Vec<Entry>; 2] = [0, 1].map(|d| {
+                    let n = self.playlists[d].entries.len();
+                    self.entries_from_playlist(d, &(0..n).collect::<Vec<_>>())
+                });
+                let mut entries = Vec::new();
+                let mut its = lists.map(|l| l.into_iter());
+                loop {
+                    let (a, b) = (its[0].next(), its[1].next());
+                    if a.is_none() && b.is_none() {
+                        break;
+                    }
+                    entries.extend(a);
+                    entries.extend(b);
+                }
+                (trf("Set vom {}", &[&date]), entries, true)
+            }
+        };
+        if entries.is_empty() {
+            self.notify(tr("Nichts zu speichern: die Playlist ist leer"), now);
+            return;
+        }
+        let n = entries.len();
+        let id = self.saved.new_list_with(None, &name, set, entries);
+        self.reveal_saved(&id, Some(&name));
+        self.notify(trf("Gespeichert unter „Plattenkisten“: {} Titel", &[&n]), now);
+    }
+
+    /// Einen Historie-Tag als gespeicherte Playlist oder (`set`) als Set mit den Seiten von damals.
+    pub(super) fn history_to_saved(&mut self, date: &str, set: bool, now: f64) {
+        let Some(day) = self.history.day(date) else { return };
+        let name = day.label();
+        let entries: Vec<Entry> = day.entries.iter().map(|e| Entry { played_at: None, deck: if set { e.deck } else { None }, ..e.clone() }).collect();
+        let n = entries.len();
+        let id = self.saved.new_list_with(None, &name, set, entries);
+        self.reveal_saved(&id, Some(&name));
+        self.notify(trf("Gespeichert unter „Plattenkisten“: {} Titel", &[&n]), now);
+    }
+
+    /// Neue Playlist mit diesen Titeln (Menü „Zu Playlist hinzufügen › Neue Playlist …“).
+    pub(super) fn new_saved_with(&mut self, entries: Vec<Entry>) {
+        let name = tr("Neue Kiste");
+        let id = self.saved.new_list_with(None, name, false, entries);
+        self.reveal_saved(&id, Some(name));
+    }
+
+    /// Zeigt eine gespeicherte Playlist im Ordnerbrowser; in der kompakten Ansicht gleitet er dafür herein.
+    pub(super) fn reveal_saved(&mut self, id: &str, rename: Option<&str>) {
+        self.browser.open_saved(id, false, rename);
+        if self.compact() {
+            self.browser_slid = true;
+        }
+    }
+
     /// Eintrag mit den bekannten Angaben, damit die Playlist auch ohne Datei lesbar bleibt.
-    fn saved_entry(&self, path: PathBuf) -> Entry {
+    pub(super) fn saved_entry(&self, path: PathBuf) -> Entry {
         let meta = self.metas.get(&path).cloned().unwrap_or_else(|| TrackMeta::from_filename(&path));
         Entry {
             size: std::fs::metadata(&path).ok().map(|m| m.len()),
@@ -36,7 +183,7 @@ impl FadeWerkDjApp {
     }
 
     /// Entwicklerschalter `FW_SAVED`: Ordner „Hochzeiten“ › „2026“ mit einer Playlist aus den Demo-Titeln
-    /// (eine Datei fehlt), dazu eine Party-Playlist oben. Namen passend zur Sprache.
+    /// (eine Datei fehlt), dazu ein Set oben (`FW_SAVED=set` öffnet es). Namen passend zur Sprache.
     pub(super) fn demo_saved(&mut self, tracks: &[PathBuf], folder: bool) {
         let en = i18n::lang() == i18n::Lang::En;
         let (weddings, wedding, party) = if en { ("Weddings", "Smith & Jones", "Summer party") } else { ("Hochzeiten", "Müller & Schmidt", "Sommerfest") };
@@ -47,11 +194,13 @@ impl FadeWerkDjApp {
         let mut entries: Vec<Entry> = tracks.iter().take(6).cloned().map(|p| self.saved_entry(p)).collect();
         entries.insert(2, Entry { path: "/gibt/es/nicht/Unbekannt - Verschollen.mp3".into(), title: if en { "Lost Track" } else { "Verschollen" }.into(), artist: if en { "Unknown" } else { "Unbekannt" }.into(), ..Default::default() });
         self.saved.insert(&l, None, entries);
-        let p = self.saved.new_list(None, party);
-        let entries = tracks.iter().rev().take(4).cloned().map(|p| self.saved_entry(p)).collect();
-        self.saved.insert(&p, None, entries);
+        // Ein Set: abwechselnd A und B
+        let entries = tracks.iter().rev().take(4).enumerate().map(|(k, p)| Entry { deck: Some((k % 2) as u8), ..self.saved_entry(p.clone()) }).collect();
+        let p = self.saved.new_list_with(None, party, true, entries);
         if folder {
             self.browser.open_saved(&w, true, None);
+        } else if std::env::var_os("FW_SAVED").is_some_and(|v| v == "set") {
+            self.browser.open_saved(&p, false, None);
         } else {
             self.browser.open_saved(&l, false, None);
         }

@@ -90,6 +90,12 @@ pub enum BrowserAction {
     SavedRemove { id: String, slots: Vec<usize> },
     /// Einträge innerhalb der Playlist verschieben, vor die Stelle `before`.
     SavedReorder { id: String, slots: Vec<usize>, before: usize },
+    /// Gespeicherte Playlist auf Playlist A/B bringen.
+    SavedLoad { id: String, how: SavedLoad },
+    /// Titel in eine gespeicherte Playlist aufnehmen (`None` = in eine neue).
+    SavedAddPaths { id: Option<String>, paths: Vec<PathBuf> },
+    /// Historie-Tag als gespeicherte Playlist bzw. (`set`) als Set mit den Seiten von damals.
+    HistorySaveAs { date: String, set: bool },
     Preview(PathBuf),
     StopPreview,
     PreviewSeek(f64),
@@ -105,6 +111,53 @@ pub enum BrowserAction {
     Detach(bool),
     /// Im eigenen Fenster: Ordner links neben den Titeln (`true`) oder darüber.
     TreeLeft(bool),
+}
+
+/// Wie eine gespeicherte Playlist auf Playlist A/B kommt. `replace` = die Playlist(s) vorher leeren
+/// (ein laufender Titel bleibt).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SavedLoad {
+    Append(usize),
+    Replace(usize),
+    /// Abwechselnd auf A und B.
+    Distribute { replace: bool },
+    /// Set: jeder Titel auf seine Seite.
+    Set { replace: bool },
+}
+
+/// So viele zuletzt befüllte Kisten stehen oben im Menü „Zu Plattenkiste hinzufügen“.
+const RECENT_IN_MENU: usize = 5;
+
+/// Untermenü „Zu Plattenkiste hinzufügen“: alle Kisten wie im Baum (Ordner als Untermenüs), darüber die
+/// zuletzt befüllten, darunter „Neue Kiste …“. Liefert das Ziel, `Some(None)` = neue Kiste.
+pub fn add_to_saved_menu(ui: &mut egui::Ui, saved: &SavedLists) -> Option<Option<String>> {
+    let mut pick = None;
+    ui.menu_button(tr("Zu Plattenkiste hinzufügen"), |ui| {
+        // Abkürzung zu den zuletzt befüllten, nur wenn Kisten in Ordnern stecken (sonst steht ohnehin alles hier)
+        let nested = saved.tree().iter().any(|n| matches!(n, crate::saved_lists::Node::Folder { .. }));
+        let recent = saved.recent_targets(RECENT_IN_MENU);
+        if nested && !recent.is_empty() {
+            ui.label(RichText::new(tr("Zuletzt")).size(11.0).color(theme::faint()));
+            for (id, label) in &recent {
+                if ui.button(label).clicked() {
+                    pick = Some(Some(id.clone()));
+                }
+            }
+            ui.separator();
+        }
+        if saved.tree().is_empty() {
+            ui.label(RichText::new(tr("Noch keine Kisten")).color(theme::faint()));
+        }
+        saved::crate_menu(ui, saved, saved.tree(), &mut pick);
+        ui.separator();
+        if ui.button(tr("Neue Kiste …")).on_hover_text(tr("Legt unter „Plattenkisten“ eine neue Kiste mit diesen Titeln an")).clicked() {
+            pick = Some(None);
+        }
+    });
+    if pick.is_some() {
+        ui.close();
+    }
+    pick
 }
 
 /// Spalten der Titelliste mit veränderbarer Breite. Der Titel ist immer da, die übrigen sind wählbar;
@@ -318,6 +371,8 @@ struct VList<'a> {
     label: String,
     entries: &'a [Entry],
     kind: VKind<'a>,
+    /// Gespeichertes Set: jeder Titel gehört zu A oder B.
+    set: bool,
 }
 
 impl VList<'_> {
@@ -1479,7 +1534,7 @@ impl Browser {
                     let resp = column_item(ui, &format!("🕘 {}", tr("Historie")), self.hist == Some(HistView::Root), history, true);
                     self.history_root_input(resp, ctx, out);
                     let saved = self.hist.as_ref().is_some_and(|h| !h.is_history());
-                    let resp = column_item(ui, &format!("{} {}", saved::LISTS_ICON, tr("Playlists")), self.hist == Some(HistView::SavedRoot), saved, true);
+                    let resp = column_item(ui, &format!("{} {}", saved::LISTS_ICON, tr("Plattenkisten")), self.hist == Some(HistView::SavedRoot), saved, true);
                     self.saved_root_input(resp, ctx, out);
                 });
                 if self.hist.as_ref().is_some_and(HistView::is_history) {
@@ -1635,6 +1690,7 @@ impl Browser {
                 DayMenu::Renamed(_) => {}
                 DayMenu::Export(format) => out.push(BrowserAction::HistoryExport { date: date.clone(), format }),
                 DayMenu::Delete => out.push(BrowserAction::HistoryDelete(date.clone())),
+                DayMenu::SaveAs(set) => out.push(BrowserAction::HistorySaveAs { date: date.clone(), set }),
             }
         }
     }
@@ -1756,8 +1812,8 @@ impl Browser {
     fn track_list(&mut self, ui: &mut egui::Ui, ctx: &BrowserCtx<'_>, out: &mut Vec<BrowserAction>) {
         // Historie: ein Tag als Titelliste, ohne gewählten Tag ein Hinweis; ebenso gespeicherte Playlists
         let vlist = match &self.hist {
-            Some(HistView::Day(d)) => ctx.history.day(d).map(|day| VList { label: day.label(), entries: &day.entries, kind: VKind::Day(&day.date) }),
-            Some(HistView::SavedList(id)) => ctx.saved.list(id).map(|l| VList { label: saved::list_label(l), entries: &l.entries, kind: VKind::Saved(&l.id) }),
+            Some(HistView::Day(d)) => ctx.history.day(d).map(|day| VList { label: day.label(), entries: &day.entries, kind: VKind::Day(&day.date), set: false }),
+            Some(HistView::SavedList(id)) => ctx.saved.list(id).map(|l| VList { label: saved::list_label(l), entries: &l.entries, kind: VKind::Saved(&l.id), set: l.set }),
             _ => None,
         };
         if self.hist.is_some() && vlist.is_none() {
@@ -1773,6 +1829,8 @@ impl Browser {
         }
         let hist_day = vlist.as_ref().and_then(|v| v.day());
         let saved_id = vlist.as_ref().and_then(|v| v.saved()).map(str::to_owned);
+        // Geöffnetes Set: Taste „Set laden“ über der Liste
+        let saved_set = saved_id.clone().filter(|_| vlist.as_ref().is_some_and(|v| v.set));
         let list_area = ui.max_rect();
         let dirs = self.selected.clone();
         let f = self.filter.trim().to_lowercase();
@@ -1901,7 +1959,7 @@ impl Browser {
                         let tip = if hist_day.is_some() {
                             tr("Diese Dateien gibt es nicht mehr an ihrem Platz. Sie bleiben in der Historie, lassen sich aber nicht abspielen.")
                         } else {
-                            tr("Diese Dateien gibt es nicht mehr an ihrem Platz. Sie bleiben in der Playlist, lassen sich aber nicht abspielen.")
+                            tr("Diese Dateien gibt es nicht mehr an ihrem Platz. Sie bleiben in der Kiste, lassen sich aber nicht abspielen.")
                         };
                         ui.label(RichText::new(trf("{} nicht gefunden", &[&missing.len()])).size(12.0).color(theme::yellow())).on_hover_text(tip);
                     }
@@ -1924,11 +1982,11 @@ impl Browser {
             });
             self.head_widths.0 = left.response.rect.width();
             if !wrap_tools {
-                tools_w = list_tools(ui, ctx, row_paths, data.missing_analysis, &sel_paths, vlist.is_some(), hist_day, out);
+                tools_w = list_tools(ui, ctx, row_paths, data.missing_analysis, &sel_paths, vlist.is_some(), hist_day, saved_set.as_deref(), out);
             }
         });
         if wrap_tools {
-            ui.horizontal(|ui| tools_w = list_tools(ui, ctx, row_paths, data.missing_analysis, &sel_paths, vlist.is_some(), hist_day, out));
+            ui.horizontal(|ui| tools_w = list_tools(ui, ctx, row_paths, data.missing_analysis, &sel_paths, vlist.is_some(), hist_day, saved_set.as_deref(), out));
         }
         self.head_widths.1 = tools_w;
 
@@ -1962,7 +2020,9 @@ impl Browser {
             .collect();
         let spacing = ui.spacing().item_spacing.x;
         // In der Historie vorn Uhrzeit und Player
+        // Historie: Uhrzeit und Player; Set: nur die Seite
         let hist_cols = hist_day.is_some();
+        let deck_col = hist_cols || vlist.as_ref().is_some_and(|v| v.set);
         // Gespeicherte Playlist ohne Sortierung: Ziehen auf eine Zeile fügt dort ein bzw. sortiert um
         let reorder = saved_id.is_some() && self.sort.is_none();
         let mut drop_at: Option<(usize, DragItem)> = None;
@@ -1970,7 +2030,7 @@ impl Browser {
         let mut drag_slots: Option<Vec<usize>> = None;
         let (clock_w, deck_w) = (60.0, 22.0);
         // Feste Spalten (Vorhören, Nummer, A/B, ggf. Uhrzeit und Player) samt Abständen
-        let fixed_w = 30.0 + 40.0 + 80.0 + spacing * (cols.len() + 3) as f32 + if hist_cols { clock_w + deck_w + spacing * 2.0 } else { 0.0 };
+        let fixed_w = 30.0 + 40.0 + 80.0 + spacing * (cols.len() + 3) as f32 + if hist_cols { clock_w + spacing } else { 0.0 } + if deck_col { deck_w + spacing } else { 0.0 };
         // Platz für die Spalten mit veränderbarer Breite
         let space = ui.available_width() - fixed_w;
         let col_widths = fit_widths(&cols, |c| self.widths.get(&c).copied(), |c| self.width(c), space);
@@ -2002,7 +2062,7 @@ impl Browser {
         let rows_clip = self.rows_clip;
         let mut seen_clip = Rect::NOTHING;
         let picked = &mut self.picked;
-        let table_id = ("tracks", self.table_gen, fill_key, &cols, hist_cols);
+        let table_id = ("tracks", self.table_gen, fill_key, &cols, hist_cols, deck_col);
         ui.visuals_mut().selection.bg_fill = theme::row_selected();
         // Text ausgewählter Zeilen behält seine Farbe (egui färbt ihn sonst einheitlich ein)
         ui.visuals_mut().selection.stroke.color = theme::ink();
@@ -2031,7 +2091,10 @@ impl Browser {
                 table = table.scroll_to_row(r, None);
             }
             if hist_cols {
-                table = table.column(Column::exact(clock_w)).column(Column::exact(deck_w));
+                table = table.column(Column::exact(clock_w));
+            }
+            if deck_col {
+                table = table.column(Column::exact(deck_w));
             }
             // Jede Spalte zieht man an ihrem rechten Rand; was rechts davon liegt, rückt mit
             for (c, w) in cols.iter().zip(&col_widths) {
@@ -2053,6 +2116,8 @@ impl Browser {
                     }
                     if hist_cols {
                         h.col(|ui| head(ui, &tr("Gespielt").to_uppercase()));
+                    }
+                    if deck_col {
                         h.col(|ui| head(ui, ""));
                     }
                     for c in &cols {
@@ -2115,6 +2180,8 @@ impl Browser {
                                 let t = entry.map(|e| e.clock()).unwrap_or_default();
                                 ui.label(RichText::new(if t.is_empty() { "–".into() } else { t }).monospace().size(12.0).color(theme::dim()));
                             });
+                        }
+                        if deck_col {
                             row.col(|ui| {
                                 if let Some(d) = entry.and_then(|e| e.deck).map(usize::from).filter(|d| *d < 2) {
                                     ui.label(RichText::new(theme::deck_letter(d)).font(fonts::bold(12.0)).color(theme::deck_color(d)));
@@ -2554,9 +2621,18 @@ pub const ANALYZE_HINT: &str = "Tempo und Tonart im Hintergrund neu ermitteln, a
 /// `history` = Datum, wenn ein Tag der Historie gezeigt wird (dann gibt es „Wiederherstellen“).
 /// `rows_missing_analysis` = Titel der Liste ohne bekannte BPM oder Tonart (vorberechnet, die Liste kann sehr lang sein).
 #[allow(clippy::too_many_arguments)]
-fn list_tools(ui: &mut egui::Ui, ctx: &BrowserCtx<'_>, rows: &[PathBuf], rows_missing_analysis: usize, sel_rows: &[PathBuf], virt: bool, history: Option<&str>, out: &mut Vec<BrowserAction>) -> f32 {
+fn list_tools(ui: &mut egui::Ui, ctx: &BrowserCtx<'_>, rows: &[PathBuf], rows_missing_analysis: usize, sel_rows: &[PathBuf], virt: bool, history: Option<&str>, set: Option<&str>, out: &mut Vec<BrowserAction>) -> f32 {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().interact_size.y = theme::CTRL_H;
+        // Set ohne Auswahl: beide Seiten auf einmal laden statt alles nach A oder B
+        if let Some(id) = set.filter(|_| sel_rows.is_empty()) {
+            let c = theme::select_accent();
+            let b = Button::new(RichText::new(tr("Set laden (A und B)")).color(c).strong()).fill(c.gamma_multiply(0.12)).stroke(egui::Stroke::new(1.0, c.gamma_multiply(0.6)));
+            if ui.add_enabled(!rows.is_empty(), b).on_hover_text(tr(SET_LOAD_HINT)).clicked() {
+                out.push(BrowserAction::SavedLoad { id: id.to_owned(), how: SavedLoad::Set { replace: true } });
+            }
+            return ui.min_rect().width();
+        }
         // Mit Auswahl gelten die Tasten nur für die ausgewählten Titel
         let (paths, label) = match (sel_rows.is_empty(), virt) {
             (false, _) => (sel_rows, "Auswahl in Playlist {}"),
@@ -2636,6 +2712,9 @@ fn tree_button_drag(ui: &mut egui::Ui, text: &str, selected: bool, drag: bool) -
     resp
 }
 
+/// Erklärung zu „Set laden“ (Taste über der Liste und Menü).
+pub const SET_LOAD_HINT: &str = "Füllt Playlist A und B mit den Titeln des Sets, jeden auf seiner Seite. Ersetzt die jetzigen Playlists; ein gerade laufender Titel bleibt.";
+
 /// Erklärung zu „Wiederherstellen“ (Taste über der Liste und Tag-Menü).
 const RESTORE_HINT: &str = "Playlists A und B wieder so füllen, wie an diesem Tag gespielt wurde. Ersetzt die jetzigen Playlists; ein gerade laufender Titel bleibt.";
 
@@ -2649,6 +2728,8 @@ enum DayMenu {
     Renamed(String),
     Export(ExportFormat),
     Delete,
+    /// Als gespeicherte Playlist (`true` = als Set).
+    SaveAs(bool),
 }
 
 fn history_menu(ui: &mut egui::Ui) -> Option<DayMenu> {
@@ -2665,6 +2746,13 @@ fn history_menu(ui: &mut egui::Ui) -> Option<DayMenu> {
     let hint = tr("Abwechselnd ein Titel nach A, der nächste nach B. Passt zum Auto-Fade.");
     if ui.button(tr("Auf Playlist A und B verteilen")).on_hover_text(hint).clicked() {
         pick = Some(DayMenu::Distribute);
+    }
+    ui.separator();
+    if ui.button(tr("Als Kiste speichern")).on_hover_text(tr("Legt unter „Plattenkisten“ eine Kiste mit den Titeln dieses Tages an")).clicked() {
+        pick = Some(DayMenu::SaveAs(false));
+    }
+    if ui.button(tr("Als Set speichern (A und B)")).on_hover_text(tr("Wie eine Kiste, merkt sich aber, welcher Titel auf A und welcher auf B lief")).clicked() {
+        pick = Some(DayMenu::SaveAs(true));
     }
     ui.separator();
     if ui.button(tr("Umbenennen …")).on_hover_text(tr("Eigener Name für diesen Tag, z. B. „Omas Geburtstag“")).clicked() {
@@ -2943,7 +3031,7 @@ fn track_menu(ui: &mut egui::Ui, paths: &[PathBuf], remove: Option<Remove>, ctx:
                 BrowserAction::HistoryRemove { date, slots },
             ),
             Remove::Saved(id, slots) => (
-                if slots.len() > 1 { trf("{} Einträge aus der Playlist entfernen", &[&slots.len()]) } else { tr("Aus der Playlist entfernen").to_owned() },
+                if slots.len() > 1 { trf("{} Einträge aus der Kiste entfernen", &[&slots.len()]) } else { tr("Aus der Kiste entfernen").to_owned() },
                 BrowserAction::SavedRemove { id, slots },
             ),
         };
@@ -2981,6 +3069,9 @@ fn track_menu(ui: &mut egui::Ui, paths: &[PathBuf], remove: Option<Remove>, ctx:
         if ui.button(tr("Auf Playlist A und B verteilen")).on_hover_text(hint).clicked() {
             act = Some(BrowserAction::Distribute(paths.to_vec()));
         }
+    }
+    if let Some(id) = add_to_saved_menu(ui, ctx.saved) {
+        act = Some(BrowserAction::SavedAddPaths { id, paths: paths.to_vec() });
     }
     ui.separator();
     let current = (paths.len() == 1).then(|| ctx.ratings.stars(&paths[0], ctx.metas.get(&paths[0])));
