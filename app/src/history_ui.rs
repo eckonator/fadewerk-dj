@@ -12,6 +12,8 @@ pub enum DialogEvent {
     Import(Day),
     /// Tag endgültig löschen.
     Delete(String),
+    /// Gespeicherte Playlist bzw. Ordner samt Inhalt löschen.
+    DeleteSaved(String),
     Close,
 }
 
@@ -20,6 +22,9 @@ pub enum HistoryDialog {
     Import { entries: Vec<Entry>, found: usize, date: String, name: String },
     /// Rückfrage vor dem Löschen eines Tages.
     Delete { date: String, label: String, count: usize },
+    /// Rückfrage vor dem Löschen einer gespeicherten Playlist (`folder` = `None`, `count` = Titel) oder eines
+    /// Ordners (`folder` = Zahl der Playlists darin).
+    DeleteSaved { id: String, label: String, count: usize, folder: Option<usize> },
 }
 
 fn window(ctx: &egui::Context, title: &str, id: &str) -> egui::Window<'static> {
@@ -97,6 +102,28 @@ impl HistoryDialog {
                         let b = accent_button(tr("Löschen"), theme::cue());
                         if ui.add(b).clicked() {
                             event = Some(DialogEvent::Delete(date.clone()));
+                        }
+                        if ui.button(tr("Abbrechen")).clicked() || esc {
+                            event = Some(DialogEvent::Close);
+                        }
+                    });
+                });
+            }
+            Self::DeleteSaved { id, label, count, folder } => {
+                let title = if folder.is_some() { tr("Ordner löschen?") } else { tr("Playlist löschen?") };
+                window(ctx, title, "playlist-loeschen").show(ctx, |ui| {
+                    ui.set_width(360.0);
+                    ui.label(RichText::new(label.as_str()).strong());
+                    let text = match folder {
+                        Some(lists) => trf("Mit allen {} Playlists darin. Das Löschen lässt sich nicht rückgängig machen; die Musikdateien bleiben, wo sie sind.", &[&*lists]),
+                        None => trf("{} Titel. Das Löschen lässt sich nicht rückgängig machen; die Musikdateien bleiben, wo sie sind.", &[&*count]),
+                    };
+                    ui.label(RichText::new(text).color(theme::dim()));
+                    ui.add_space(10.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let b = accent_button(tr("Löschen"), theme::cue());
+                        if ui.add(b).clicked() {
+                            event = Some(DialogEvent::DeleteSaved(id.clone()));
                         }
                         if ui.button(tr("Abbrechen")).clicked() || esc {
                             event = Some(DialogEvent::Close);

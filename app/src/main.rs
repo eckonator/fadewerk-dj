@@ -6,6 +6,7 @@
 
 mod app;
 mod audio;
+mod band;
 mod analysis_cache;
 mod caches;
 mod crossdrag;
@@ -39,6 +40,7 @@ mod recorder;
 mod popularity;
 mod ratings;
 mod relocate;
+mod saved_lists;
 mod search;
 mod selection;
 mod self_update;

@@ -665,6 +665,47 @@ impl FadeWerkDjApp {
                 self.save_settings();
             }
             BrowserAction::HistoryRename { date, name } => self.history.rename(&date, &name),
+            BrowserAction::SavedNewList(folder) => {
+                let name = tr("Neue Playlist");
+                let id = self.saved.new_list(folder.as_deref(), name);
+                self.browser.open_saved(&id, false, Some(name));
+            }
+            BrowserAction::SavedNewFolder(parent) => {
+                let name = tr("Neuer Ordner");
+                let id = self.saved.new_folder(parent.as_deref(), name);
+                self.browser.open_saved(&id, true, Some(name));
+            }
+            BrowserAction::SavedRename { id, name } => {
+                // Leer gelassen: alten Namen behalten
+                if !name.is_empty() {
+                    self.saved.rename(&id, &name);
+                }
+            }
+            BrowserAction::SavedDelete(id) => {
+                let label = self.saved.name(&id).unwrap_or_default().to_owned();
+                let folder = self.saved.folder(&id).map(|_| self.saved.lists_in(&id).len());
+                let count = self.saved.list(&id).map_or(0, |l| l.entries.len());
+                // Leere Playlist oder leerer Ordner: ohne Rückfrage
+                let empty = match folder {
+                    Some(_) => self.saved.children(Some(&id)).is_empty(),
+                    None => count == 0,
+                };
+                if empty {
+                    self.saved.delete(&id);
+                    self.notify(trf("„{}“ gelöscht", &[&label]), now);
+                } else {
+                    self.history_dialog = Some(HistoryDialog::DeleteSaved { id, label, count, folder });
+                }
+            }
+            BrowserAction::SavedMove { id, folder, before } => {
+                self.saved.move_node(&id, folder.as_deref(), before.as_deref());
+            }
+            BrowserAction::SavedDrop { id, item, at } => self.drop_on_saved(&id, item, at, now),
+            BrowserAction::SavedRemove { id, slots } => {
+                self.saved.remove(&id, &slots);
+                self.notify(trf("{} Einträge aus der Playlist entfernt", &[&slots.len()]), now);
+            }
+            BrowserAction::SavedReorder { id, slots, before } => self.saved.move_entries(&id, &slots, before),
             BrowserAction::HistoryRestore(date) => self.restore_history(&date, now),
             BrowserAction::HistoryRemove { date, slots } => {
                 self.history.remove_entries(&date, &slots);

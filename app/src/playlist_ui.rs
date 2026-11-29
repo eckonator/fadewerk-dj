@@ -476,6 +476,9 @@ pub fn show(
         edit = None;
     }
     let mut close_editor = false;
+    // Rahmen ziehen: läuft er, markiert er die Zeilen zwischen Anfang und Zeiger
+    let band_id = egui::Id::new(("pl_band", list));
+    let mut band = crate::band::Band::load(ui.ctx(), band_id);
     egui::ScrollArea::vertical().id_salt(("pl", list)).auto_shrink([false, false]).show(ui, |ui| {
         let width = ui.available_width();
         let mut insert_line: Option<f32> = None;
@@ -521,9 +524,22 @@ pub fn show(
         if first > 0 {
             ui.allocate_space(vec2(width, y_of(first) - top - spacing));
         }
-        for i in (first..last).map(entry_at) {
+        if band.is_some() {
+            crate::band::Band::autoscroll(ui, clip);
+        }
+        let mut band_anchor: Option<Rect> = None;
+        for k in first..last {
+            let i = entry_at(k);
             let path = &pl.entries[i];
             let (rect, resp) = ui.allocate_exact_size(vec2(width, row_h), Sense::click_and_drag());
+            if let Some(b) = band.as_mut() {
+                if k == b.anchor {
+                    band_anchor = Some(rect);
+                }
+                if crate::band::Band::pointer_y(ui.ctx(), clip).is_some_and(|y| rect.expand2(vec2(0.0, spacing / 2.0)).y_range().contains(y)) {
+                    b.current = k;
+                }
+            }
             let fallback;
             let m = match metas.get(path) {
                 Some(m) => m,
@@ -622,8 +638,13 @@ pub fn show(
                 out.push(if previewing { PlaylistAction::StopPreview } else { PlaylistAction::Preview(path.clone()) });
             }
 
-            // Gehört die Zeile zu mehreren markierten, wandern alle mit
-            if resp.drag_started() {
+            // Ziehen auf einer nicht markierten Zeile zieht einen Rahmen, auf einer markierten den Titel
+            // (gehört er zu mehreren markierten, wandern alle mit)
+            if resp.drag_started() && !marked {
+                band = Some(crate::band::Band::begin(ui.ctx(), k, rect));
+                sel.select_only(&(i, path.clone()));
+                keynav::focus(ui.ctx(), me);
+            } else if resp.drag_started() {
                 let item = if marked && sel.len() > 1 { DragItem::Rows { list, indices: marked_indices(&sel) } } else { DragItem::Row { list, index: i } };
                 egui::DragAndDrop::set_payload(ui.ctx(), item);
             }
@@ -793,7 +814,15 @@ pub fn show(
         if let Some(y) = insert_line {
             ui.painter().line_segment([pos2(ui.min_rect().left(), y), pos2(ui.min_rect().left() + width, y)], Stroke::new(2.0, color));
         }
+        if let Some(b) = &band {
+            b.paint(ui, clip, band_anchor, b.anchor < first);
+        }
     });
+    if let Some(b) = band {
+        sel.select_range(&all_rows(), b.anchor, b.current);
+        cursor = Some(entry_at(b.current.min(n_rows.saturating_sub(1))));
+        b.store(ui.ctx(), band_id);
+    }
     match cursor {
         Some(c) => ui.data_mut(|d| {
             if let Some(path) = pl.entries.get(c) {

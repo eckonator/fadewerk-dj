@@ -1,0 +1,445 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Gespeicherte Playlists im Ordnerbrowser: virtueller Ordner „Playlists“ unter der Historie, darin Ordner
+//! (beliebig tief) und Playlists. Klick zeigt die Titel in der normalen Titelliste; Titel lassen sich auf
+//! eine Playlist im Baum oder in die geöffnete Titelliste ziehen, Ordner und Playlists im Baum verschieben.
+
+use eframe::egui::{self, Button, Key, RichText, Sense, vec2};
+
+use super::{Browser, BrowserAction, BrowserCtx, HistView, column_item, folder_column};
+use crate::fonts;
+use crate::i18n::{tr, trf};
+use crate::playlist::DragItem;
+use crate::saved_lists::{Node, SavedList};
+use crate::theme;
+
+/// Symbole im Baum: „Playlists“ selbst, Ordner darin, eine Playlist.
+pub const LISTS_ICON: &str = "🎵";
+const FOLDER_ICON: &str = "🗀";
+const LIST_ICON: &str = "🎶";
+
+/// Name einer Playlist, ohne Namen ein Platzhalter.
+pub fn list_label(l: &SavedList) -> String {
+    if l.name.trim().is_empty() { tr("Ohne Namen").to_owned() } else { l.name.trim().to_owned() }
+}
+
+fn folder_label(name: &str) -> String {
+    if name.trim().is_empty() { tr("Ohne Namen").to_owned() } else { name.trim().to_owned() }
+}
+
+/// Wird ein Ordner oder eine Playlist im Baum gezogen (Kennung).
+#[derive(Clone)]
+struct NodeDrag(String);
+
+/// Rechtsklick-Menü eines Eintrags.
+enum NodeMenu {
+    NewList,
+    NewFolder,
+    Add(usize),
+    Distribute,
+    Rename,
+    Delete,
+}
+
+impl Browser {
+    /// Klick und Menü auf „Playlists“ (Baum und Spalten). `true`, wenn geöffnet.
+    pub(super) fn saved_root_input(&mut self, resp: egui::Response, _ctx: &BrowserCtx<'_>, out: &mut Vec<BrowserAction>) -> bool {
+        let open = resp.clicked() || resp.secondary_clicked();
+        // Gezogener Eintrag auf „Playlists“ = auf die oberste Ebene
+        self.node_drop_target(&resp, None, None, out);
+        resp.on_hover_text(tr("Eigene Playlists, in Ordnern sortiert")).context_menu(|ui| {
+            if ui.button(tr("Neue Playlist")).clicked() {
+                out.push(BrowserAction::SavedNewList(None));
+                ui.close();
+            }
+            if ui.button(tr("Neuer Ordner")).clicked() {
+                out.push(BrowserAction::SavedNewFolder(None));
+                ui.close();
+            }
+        });
+        if open {
+            self.hist = Some(HistView::SavedRoot);
+            self.picked.clear();
+        }
+        open
+    }
+
+    /// „Playlists“ im Ordnerbaum, unter der Historie.
+    pub(super) fn saved_tree(&mut self, ui: &mut egui::Ui, ctx: &BrowserCtx<'_>, out: &mut Vec<BrowserAction>) {
+        self.forget_saved_drag(ui.ctx());
+        let id = ui.id().with("saved-root");
+        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+        // Von außen geöffnet: „Playlists“ und alle Ordner bis dorthin aufklappen
+        let expand: Vec<String> = match self.saved_expand.take() {
+            Some(target) => {
+                state.set_open(true);
+                let mut chain = ctx.saved.ancestors(&target);
+                chain.push(target);
+                chain
+            }
+            None => Vec::new(),
+        };
+        let mut root_resp = None;
+        let selected = self.hist == Some(HistView::SavedRoot);
+        state
+            .show_header(ui, |ui| {
+                root_resp = Some(super::tree_button_drag(ui, &format!("{LISTS_ICON} {}", tr("Playlists")), selected, false));
+            })
+            .body(|ui| {
+                if ctx.saved.tree().is_empty() {
+                    ui.label(RichText::new(tr("noch leer")).font(fonts::list(12.0)).color(theme::faint()));
+                }
+                self.saved_nodes(ui, ctx, ctx.saved.tree(), None, &expand, out);
+            });
+        if let Some(resp) = root_resp
+            && self.saved_root_input(resp, ctx, out)
+        {
+            let mut st = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+            st.set_open(true);
+            st.store(ui.ctx());
+        }
+    }
+
+    fn saved_nodes(&mut self, ui: &mut egui::Ui, ctx: &BrowserCtx<'_>, nodes: &[Node], parent: Option<&str>, expand: &[String], out: &mut Vec<BrowserAction>) {
+        for node in nodes {
+            match node {
+                Node::Folder { id, name, children } => {
+                    let key = ui.id().with(("saved", id.as_str()));
+                    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), key, false);
+                    if expand.contains(id) {
+                        state.set_open(true);
+                    }
+                    let selected = self.hist.as_ref() == Some(&HistView::SavedFolder(id.clone()));
+                    state
+                        .show_header(ui, |ui| {
+                            if !self.rename_field(ui, id, out) {
+                                let resp = super::tree_button_drag(ui, &format!("{FOLDER_ICON} {}", folder_label(name)), selected, true);
+                                self.node_input(resp, ctx, node, parent, out);
+                            }
+                        })
+                        .body(|ui| {
+                            if children.is_empty() {
+                                ui.label(RichText::new(tr("leer")).font(fonts::list(12.0)).color(theme::faint()));
+                            }
+                            self.saved_nodes(ui, ctx, children, Some(id), expand, out);
+                        });
+                }
+                Node::List { id } => {
+                    let Some(list) = ctx.saved.list(id) else { continue };
+                    if self.rename_field(ui, id, out) {
+                        continue;
+                    }
+                    let selected = self.hist.as_ref() == Some(&HistView::SavedList(id.clone()));
+                    // Wie die Kinder eines aufgeklappten Ordners eingerückt
+                    ui.horizontal(|ui| {
+                        ui.add_space(ui.spacing().indent);
+                        let resp = super::tree_button_drag(ui, &format!("{LIST_ICON} {}", list_label(list)), selected, true);
+                        self.node_input(resp, ctx, node, parent, out);
+                    });
+                }
+            }
+        }
+    }
+
+    /// Spaltenansicht: eine Spalte für die oberste Ebene, dann je gewählten Ordner eine weitere.
+    pub(super) fn saved_columns(&mut self, ui: &mut egui::Ui, ctx: &BrowserCtx<'_>, w: f32, h: f32, out: &mut Vec<BrowserAction>) -> Option<egui::Rect> {
+        self.forget_saved_drag(ui.ctx());
+        self.saved_expand = None;
+        let chain: Vec<String> = match &self.hist {
+            Some(HistView::SavedFolder(id)) => {
+                let mut c = ctx.saved.ancestors(id);
+                c.push(id.clone());
+                c
+            }
+            Some(HistView::SavedList(id)) => ctx.saved.ancestors(id),
+            _ => Vec::new(),
+        };
+        let levels: Vec<Option<&str>> = std::iter::once(None).chain(chain.iter().map(|c| Some(c.as_str()))).collect();
+        let mut last = None;
+        for (k, folder) in levels.iter().enumerate() {
+            let nodes = ctx.saved.children(*folder);
+            let next = chain.get(k);
+            last = Some(folder_column(ui, ("col-saved", *folder), w, h, |ui| {
+                if nodes.is_empty() {
+                    ui.label(RichText::new(tr("leer")).font(fonts::list(12.0)).color(theme::faint()));
+                }
+                for node in nodes {
+                    if self.rename_field(ui, node.id(), out) {
+                        continue;
+                    }
+                    let (label, folder_node) = match node {
+                        Node::Folder { name, .. } => (format!("{FOLDER_ICON} {}", folder_label(name)), true),
+                        Node::List { id } => match ctx.saved.list(id) {
+                            Some(l) => (format!("{LIST_ICON} {}", list_label(l)), false),
+                            None => continue,
+                        },
+                    };
+                    let selected = match &self.hist {
+                        Some(HistView::SavedFolder(id) | HistView::SavedList(id)) => id == node.id(),
+                        _ => false,
+                    };
+                    let open = next.is_some_and(|n| n == node.id());
+                    let resp = column_item(ui, &label, selected, open, folder_node).interact(Sense::drag());
+                    self.node_input(resp, ctx, node, *folder, out);
+                }
+            }));
+        }
+        last
+    }
+
+    /// Klick, Doppelklick, Menü, Ziehen und Ablegen auf einem Ordner oder einer Playlist.
+    fn node_input(&mut self, resp: egui::Response, ctx: &BrowserCtx<'_>, node: &Node, parent: Option<&str>, out: &mut Vec<BrowserAction>) {
+        let id = node.id().to_owned();
+        let is_folder = matches!(node, Node::Folder { .. });
+        let view = if is_folder { HistView::SavedFolder(id.clone()) } else { HistView::SavedList(id.clone()) };
+        if resp.clicked() || (resp.secondary_clicked() && self.hist.as_ref() != Some(&view)) {
+            if self.hist.as_ref() != Some(&view) {
+                self.picked.clear();
+                self.exists.clear();
+            }
+            self.hist = Some(view);
+        }
+        if resp.double_clicked() {
+            self.start_rename(ctx, &id);
+        }
+        if resp.drag_started() {
+            resp.dnd_set_drag_payload(NodeDrag(id.clone()));
+        }
+        if is_folder {
+            // Eintrag auf einen Ordner gezogen: hinein
+            self.node_drop_target(&resp, Some(&id), None, out);
+        } else {
+            // Eintrag auf eine Playlist gezogen: davor; Titel darauf: hinein
+            self.node_drop_target(&resp, parent, Some(&id), out);
+            self.track_drop_target(&resp, &id, out);
+        }
+        let tip = match node {
+            Node::List { id } => ctx.saved.list(id).map(|l| trf("{} Titel", &[&l.entries.len()])).unwrap_or_default(),
+            Node::Folder { id, .. } => trf("{} Playlists", &[&ctx.saved.lists_in(id).len()]),
+        };
+        let mut pick = None;
+        resp.on_hover_text(tip).context_menu(|ui| {
+            pick = node_menu(ui, is_folder);
+        });
+        let Some(m) = pick else { return };
+        match m {
+            NodeMenu::NewList => out.push(BrowserAction::SavedNewList(Some(id))),
+            NodeMenu::NewFolder => out.push(BrowserAction::SavedNewFolder(Some(id))),
+            NodeMenu::Rename => self.start_rename(ctx, &id),
+            NodeMenu::Delete => out.push(BrowserAction::SavedDelete(id)),
+            NodeMenu::Add(list) => out.push(BrowserAction::Add { list, paths: self.existing_paths(ctx, &id) }),
+            NodeMenu::Distribute => out.push(BrowserAction::Distribute(self.existing_paths(ctx, &id))),
+        }
+    }
+
+    /// Vorhandene Dateien einer Playlist, der Reihe nach.
+    fn existing_paths(&mut self, ctx: &BrowserCtx<'_>, id: &str) -> Vec<std::path::PathBuf> {
+        let Some(l) = ctx.saved.list(id) else { return Vec::new() };
+        l.entries.iter().map(|e| e.path.clone()).filter(|p| *self.exists.entry(p.clone()).or_insert_with(|| p.is_file())).collect()
+    }
+
+    fn start_rename(&mut self, ctx: &BrowserCtx<'_>, id: &str) {
+        let name = ctx.saved.name(id).unwrap_or_default().to_owned();
+        self.saved_renaming = Some((id.to_owned(), name, true));
+    }
+
+    /// Eingabefeld zum Umbenennen, falls `id` gerade umbenannt wird. Enter oder Klick daneben übernimmt,
+    /// Esc bricht ab. `true`, wenn das Feld statt des Eintrags gezeigt wurde.
+    fn rename_field(&mut self, ui: &mut egui::Ui, id: &str, out: &mut Vec<BrowserAction>) -> bool {
+        let Some((rid, text, focus)) = self.saved_renaming.as_mut() else { return false };
+        if rid != id {
+            return false;
+        }
+        let r = ui.add(egui::TextEdit::singleline(text).hint_text(tr("Name, z. B. Hochzeit Müller")).desired_width((ui.available_width() - 8.0).max(80.0)));
+        if std::mem::take(focus) {
+            r.request_focus();
+            // Ganzen Namen markieren, damit Tippen ihn ersetzt
+            if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), r.id) {
+                let n = text.chars().count();
+                st.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(n))));
+                st.store(ui.ctx(), r.id);
+            }
+        }
+        if ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.saved_renaming = None;
+        } else if r.lost_focus() {
+            out.push(BrowserAction::SavedRename { id: id.to_owned(), name: text.trim().to_owned() });
+            self.saved_renaming = None;
+        }
+        true
+    }
+
+    /// Ablegen eines gezogenen Ordners/einer Playlist auf diesem Eintrag: in `folder` vor `before`.
+    fn node_drop_target(&mut self, resp: &egui::Response, folder: Option<&str>, before: Option<&str>, out: &mut Vec<BrowserAction>) {
+        let Some(dragged) = egui::DragAndDrop::payload::<NodeDrag>(&resp.ctx) else { return };
+        if dragged.0 == resp_id_hint(folder, before) || !resp.contains_pointer() {
+            return;
+        }
+        let p = resp.ctx.layer_painter(resp.layer_id);
+        let stroke = egui::Stroke::new(2.0, theme::select_accent());
+        if before.is_some() {
+            // Linie über dem Eintrag: hierhin kommt er
+            p.hline(resp.rect.x_range(), resp.rect.top() - 1.0, stroke);
+        } else {
+            p.rect_stroke(resp.rect, 4.0, stroke, egui::StrokeKind::Inside);
+        }
+        if resp.ctx.input(|i| i.pointer.any_released())
+            && let Some(d) = egui::DragAndDrop::take_payload::<NodeDrag>(&resp.ctx)
+        {
+            out.push(BrowserAction::SavedMove { id: d.0.clone(), folder: folder.map(str::to_owned), before: before.map(str::to_owned) });
+        }
+    }
+
+    /// Titel auf eine Playlist im Baum gezogen: ans Ende anhängen.
+    fn track_drop_target(&mut self, resp: &egui::Response, id: &str, out: &mut Vec<BrowserAction>) {
+        if !egui::DragAndDrop::has_payload_of_type::<DragItem>(&resp.ctx) || !resp.contains_pointer() {
+            return;
+        }
+        let c = theme::select_accent();
+        let p = resp.ctx.layer_painter(resp.layer_id);
+        p.rect_filled(resp.rect, 4.0, c.gamma_multiply(0.18));
+        p.rect_stroke(resp.rect, 4.0, egui::Stroke::new(2.0, c), egui::StrokeKind::Inside);
+        if resp.ctx.input(|i| i.pointer.any_released())
+            && let Some(item) = egui::DragAndDrop::take_payload::<DragItem>(&resp.ctx)
+        {
+            self.saved_dropped(id, (*item).clone(), None, out);
+        }
+    }
+
+    /// Titelliste einer gespeicherten Playlist als Ablage: leuchtet beim Ziehen, nimmt Titel ans Ende auf.
+    pub(super) fn saved_drop_zone(&mut self, ui: &egui::Ui, rect: egui::Rect, id: &str, paint: bool, out: &mut Vec<BrowserAction>) {
+        let ctx = ui.ctx();
+        if !egui::DragAndDrop::has_payload_of_type::<DragItem>(ctx) || !ctx.pointer_latest_pos().is_some_and(|p| rect.contains(p)) {
+            return;
+        }
+        // Aus derselben Playlist ohne Ziel-Zeile: nichts zu tun, nicht aufleuchten
+        let own = self.saved_drag.as_ref().is_some_and(|(d, _)| d == id);
+        if paint && !own {
+            let c = theme::select_accent();
+            ui.painter().rect_stroke(rect.shrink(1.0), 6.0, egui::Stroke::new(2.0, c), egui::StrokeKind::Inside);
+        }
+        if ctx.input(|i| i.pointer.any_released())
+            && let Some(item) = egui::DragAndDrop::take_payload::<DragItem>(ctx)
+            && !own
+        {
+            self.saved_dropped(id, (*item).clone(), None, out);
+        }
+    }
+
+    /// Titel in einer gespeicherten Playlist abgelegt: aus derselben Playlist = umsortieren, sonst aufnehmen.
+    pub(super) fn saved_dropped(&mut self, id: &str, item: DragItem, at: Option<usize>, out: &mut Vec<BrowserAction>) {
+        if let (Some((from, slots)), DragItem::Files(_)) = (self.saved_drag.take(), &item)
+            && from == id
+        {
+            out.push(BrowserAction::SavedReorder { id: id.to_owned(), slots, before: at.unwrap_or(usize::MAX) });
+            return;
+        }
+        out.push(BrowserAction::SavedDrop { id: id.to_owned(), item, at });
+    }
+
+    /// Nach dem Loslassen gilt kein Ziehen mehr als aus einer Playlist kommend.
+    fn forget_saved_drag(&mut self, ctx: &egui::Context) {
+        if self.saved_drag.is_some() && !egui::DragAndDrop::has_payload_of_type::<DragItem>(ctx) {
+            self.saved_drag = None;
+        }
+    }
+
+    /// Hinweis, solange „Playlists“ oder ein Ordner darin gewählt ist.
+    pub(super) fn saved_intro(&mut self, ui: &mut egui::Ui, ctx: &BrowserCtx<'_>, out: &mut Vec<BrowserAction>) {
+        let folder = match &self.hist {
+            Some(HistView::SavedFolder(id)) if ctx.saved.folder(id).is_some() => Some(id.clone()),
+            Some(HistView::SavedFolder(_) | HistView::SavedList(_)) => {
+                // Gelöscht: zurück auf „Playlists“
+                self.hist = Some(HistView::SavedRoot);
+                None
+            }
+            _ => None,
+        };
+        let title = match &folder {
+            Some(id) => folder_label(ctx.saved.name(id).unwrap_or_default()),
+            None => tr("Playlists").to_owned(),
+        };
+        ui.label(RichText::new(title).font(fonts::bold(17.0)));
+        ui.add_space(10.0);
+        let empty = ctx.saved.children(folder.as_deref()).is_empty();
+        let text = if folder.is_none() && empty {
+            tr("Eigene Playlists zum Vorbereiten: anlegen, Titel aus der Titelliste oder aus Playlist A/B hineinziehen, später auf Playlist A und B verteilen.")
+        } else if empty {
+            tr("Dieser Ordner ist leer.")
+        } else {
+            tr("Links eine Playlist wählen.")
+        };
+        ui.label(RichText::new(text).color(theme::dim()));
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(tr("Ordner und Playlists lassen sich im Baum verschieben. Rechtsklick: umbenennen, löschen, auf A und B verteilen."))
+                .size(12.0)
+                .color(theme::faint()),
+        );
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().interact_size.y = theme::CTRL_H;
+            if ui.add(Button::new(tr("Neue Playlist")).min_size(vec2(0.0, theme::CTRL_H))).clicked() {
+                out.push(BrowserAction::SavedNewList(folder.clone()));
+            }
+            let label = if folder.is_some() { tr("Neuer Unterordner") } else { tr("Neuer Ordner") };
+            if ui.add(Button::new(label).min_size(vec2(0.0, theme::CTRL_H))).clicked() {
+                out.push(BrowserAction::SavedNewFolder(folder.clone()));
+            }
+        });
+    }
+
+    /// Zeigt eine gespeicherte Playlist bzw. einen Ordner und klappt den Baum bis dorthin auf.
+    /// Mit `rename` steht der Name gleich zum Überschreiben bereit (neu angelegt).
+    pub fn open_saved(&mut self, id: &str, folder: bool, rename: Option<&str>) {
+        let view = if folder { HistView::SavedFolder(id.to_owned()) } else { HistView::SavedList(id.to_owned()) };
+        if self.hist.as_ref() != Some(&view) {
+            self.picked.clear();
+            self.exists.clear();
+        }
+        self.hist = Some(view);
+        self.saved_expand = Some(id.to_owned());
+        if let Some(name) = rename {
+            self.saved_renaming = Some((id.to_owned(), name.to_owned(), true));
+        }
+    }
+}
+
+/// Kennung, die beim Ablegen auf sich selbst nichts bewirkt (Eintrag auf sich selbst gezogen).
+fn resp_id_hint<'a>(folder: Option<&'a str>, before: Option<&'a str>) -> &'a str {
+    before.or(folder).unwrap_or("")
+}
+
+fn node_menu(ui: &mut egui::Ui, folder: bool) -> Option<NodeMenu> {
+    let mut pick = None;
+    if folder {
+        if ui.button(tr("Neue Playlist hier")).clicked() {
+            pick = Some(NodeMenu::NewList);
+        }
+        if ui.button(tr("Neuer Unterordner")).clicked() {
+            pick = Some(NodeMenu::NewFolder);
+        }
+    } else {
+        for list in [0usize, 1] {
+            if ui.button(trf("An Playlist {} anhängen", &[&theme::deck_letter(list)])).clicked() {
+                pick = Some(NodeMenu::Add(list));
+            }
+        }
+        let hint = tr("Abwechselnd ein Titel nach A, der nächste nach B. Passt zum Auto-Fade.");
+        if ui.button(tr("Auf Playlist A und B verteilen")).on_hover_text(hint).clicked() {
+            pick = Some(NodeMenu::Distribute);
+        }
+    }
+    ui.separator();
+    if ui.button(tr("Umbenennen …")).clicked() {
+        pick = Some(NodeMenu::Rename);
+    }
+    ui.separator();
+    let label = if folder { tr("Ordner löschen …") } else { tr("Playlist löschen …") };
+    if ui.button(RichText::new(label).color(theme::cue())).clicked() {
+        pick = Some(NodeMenu::Delete);
+    }
+    if pick.is_some() {
+        ui.close();
+    }
+    pick
+}
