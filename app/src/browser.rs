@@ -20,7 +20,7 @@ use crate::theme;
 use crate::fonts;
 use crate::saved_lists::SavedLists;
 
-mod saved;
+pub mod saved;
 
 pub enum BrowserAction {
     /// Hinten an die Playlist anhängen.
@@ -92,6 +92,10 @@ pub enum BrowserAction {
     SavedReorder { id: String, slots: Vec<usize>, before: usize },
     /// Gespeicherte Playlist auf Playlist A/B bringen.
     SavedLoad { id: String, how: SavedLoad },
+    /// Notiz einer Kiste geändert.
+    SavedNote { id: String, note: String },
+    /// Alle Titel aus einer Kiste entfernen (Merkliste leeren).
+    SavedClear(String),
     /// Titel in eine gespeicherte Playlist aufnehmen (`None` = in eine neue).
     SavedAddPaths { id: Option<String>, paths: Vec<PathBuf> },
     /// Historie-Tag als gespeicherte Playlist bzw. (`set`) als Set mit den Seiten von damals.
@@ -145,8 +149,10 @@ pub fn add_to_saved_menu(ui: &mut egui::Ui, saved: &SavedLists) -> Option<Option
             }
             ui.separator();
         }
-        if saved.tree().is_empty() {
-            ui.label(RichText::new(tr("Noch keine Kisten")).color(theme::faint()));
+        if let Some(l) = saved.list(crate::saved_lists::MERKLISTE)
+            && ui.button(format!("{} {}", saved::icon(l), saved::list_label(l))).on_hover_text(tr("Auch mit der Taste M")).clicked()
+        {
+            pick = Some(Some(l.id.clone()));
         }
         saved::crate_menu(ui, saved, saved.tree(), &mut pick);
         ui.separator();
@@ -537,6 +543,8 @@ pub struct Browser {
     saved_expand: Option<String>,
     /// Sichtbarer Bereich der Tabellenzeilen im letzten Bild (Rahmen ziehen: Rand zum Mitscrollen).
     rows_clip: Rect,
+    /// Notiz einer Kiste, die gerade bearbeitet wird: (Kennung, Eingabe, Feld noch fokussieren).
+    note_edit: Option<(String, String, bool)>,
     /// Titel werden aus dieser gespeicherten Playlist gezogen (Kennung, Stellen): Ablegen in derselben = umsortieren.
     saved_drag: Option<(String, Vec<usize>)>,
     /// Ordner-Aktion, die auf das Ende der Suche wartet.
@@ -638,6 +646,7 @@ impl Browser {
             saved_renaming: None,
             saved_expand: None,
             saved_drag: None,
+            note_edit: None,
             rows_clip: Rect::NOTHING,
             queued: None,
             tree_width: if tree_width > 0.0 { tree_width } else { DEFAULT_TREE_W },
@@ -1695,6 +1704,12 @@ impl Browser {
         }
     }
 
+    /// Markierte Titel der Liste in ihrer Reihenfolge (fehlende Dateien ausgelassen), etwa für die Merkliste.
+    pub fn selected_paths(&self) -> Vec<PathBuf> {
+        let Some(cache) = &self.list_cache else { return Vec::new() };
+        self.picked.ordered(&cache.data.rows).into_iter().map(|r| r.path).filter(|p| self.exists.get(p).copied().unwrap_or(true)).collect()
+    }
+
     /// Zeigt einen Tag der Historie in der Titelliste.
     pub fn open_history_day(&mut self, date: String) {
         if self.hist.as_ref() != Some(&HistView::Day(date.clone())) {
@@ -1990,6 +2005,10 @@ impl Browser {
         }
         self.head_widths.1 = tools_w;
 
+        // Kiste: Notiz über der Liste (Anlass, Ablauf, Wünsche)
+        if let Some(l) = saved_id.as_deref().and_then(|id| ctx.saved.list(id)) {
+            self.note_area(ui, &l.id, &l.note, out);
+        }
         if !self.adv.is_empty() {
             self.filter_bar(ui);
         }

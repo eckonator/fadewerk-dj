@@ -1294,6 +1294,12 @@ fn close_button(ui: &mut egui::Ui) -> egui::Response {
     resp
 }
 
+/// Markierte Titel einer Playlist, der Reihe nach (etwa für die Merkliste).
+pub fn marked_paths(ctx: &egui::Context, list: usize, pl: &Playlist) -> Vec<PathBuf> {
+    let sel: Marked = ctx.data(|d| d.get_temp(egui::Id::new(("pl_sel", list)))).unwrap_or_default();
+    marked_indices(&sel).into_iter().filter_map(|i| pl.entries.get(i).cloned()).collect()
+}
+
 /// Stellen der markierten Titel, aufsteigend.
 fn marked_indices(sel: &Marked) -> Vec<usize> {
     let mut v: Vec<usize> = sel.items().map(|(i, _)| *i).collect();

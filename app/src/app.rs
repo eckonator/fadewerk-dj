@@ -695,6 +695,9 @@ impl FadeWerkDjApp {
         if app.persist {
             app.history = History::load();
             app.saved = crate::saved_lists::SavedLists::load();
+        }
+        app.saved.ensure_merkliste();
+        if app.persist {
             app.ratings = crate::ratings::Ratings::load();
             app.popularity = crate::popularity::Popularity::load();
         }
@@ -1167,6 +1170,9 @@ impl eframe::App for FadeWerkDjApp {
 
         self.fit_screen(&ctx);
         self.fx_keys(&ctx, now);
+        if mark_key(&ctx) {
+            self.bookmark(&ctx, now);
+        }
         let levels = self.ctl.shared.take_levels();
         for (m, l) in self.meters.iter_mut().zip(levels) {
             m.update(l, dt, now);
@@ -1301,6 +1307,7 @@ impl eframe::App for FadeWerkDjApp {
         // Rechts: ohne gespeicherten Wert gut ein Viertel der Breite (bei 2560 pt etwa 680)
         let mut detach_closed = false;
         let mut detached_pads: Vec<usize> = Vec::new();
+        let mut detached_mark = false;
         let size = if self.settings.browser_detached {
         // Eigenes Fenster: läuft im Takt des Hauptfensters mit (egui-„immediate viewport“), Eingaben dort
         // zeichnen beide neu. Ziehen ins Hauptfenster über `crossdrag`.
@@ -1321,6 +1328,7 @@ impl eframe::App for FadeWerkDjApp {
             let save_due = &mut self.save_due;
             let lost = &mut self.browser_window_lost;
             let pads = &mut detached_pads;
+            let mark = &mut detached_mark;
             let main_pos = ctx.input(|i| i.viewport().outer_rect).map(|r| r.min);
             let locked = self.lock.active();
                         let closed = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("fw-ordner"), builder, |ui, _class| {
@@ -1331,6 +1339,7 @@ impl eframe::App for FadeWerkDjApp {
                 cross.track_source(&wctx);
                 // Effekt-Pads auch, wenn das Ordnerfenster vorn ist
                 *pads = pad_keys(&wctx);
+                *mark = mark_key(&wctx);
                 // Pfeil- und Eingabetasten für die Titelliste kommen in diesem Fenster an
                 crate::keynav::collect(&wctx);
                 let info = wctx.input(|i| i.viewport().clone());
@@ -1428,6 +1437,9 @@ impl eframe::App for FadeWerkDjApp {
         }
         for slot in detached_pads {
             self.trigger_fx(slot, true, now);
+        }
+        if detached_mark {
+            self.bookmark(&ctx, now);
         }
         self.cross.publish(&ctx);
         let content = ctx.content_rect();
@@ -1941,6 +1953,18 @@ fn pad_keys(ctx: &egui::Context) -> Vec<usize> {
                 _ => None,
             })
             .collect()
+    })
+}
+
+/// Taste M (Merkliste) im Fenster von `ctx`: nicht beim Tippen, ohne ⌘/Strg/⌥, ohne Tastenwiederholung.
+fn mark_key(ctx: &egui::Context) -> bool {
+    if ctx.egui_wants_keyboard_input() {
+        return false;
+    }
+    ctx.input(|i| {
+        i.events.iter().any(|e| {
+            matches!(e, egui::Event::Key { key: egui::Key::M, pressed: true, repeat: false, modifiers, .. } if !(modifiers.command || modifiers.ctrl || modifiers.alt))
+        })
     })
 }
 

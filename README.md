@@ -174,7 +174,9 @@ view; otherwise in the live view. The choice is remembered.
   open track list, also to reorder), or right-click tracks → “Add to crate”. Fade ranges travel along. Save
   playlist A or B as a crate, or both as a **set** that remembers which track belongs to A and which to B.
   Append a crate to A or B, spread it across both, replace a playlist with it (a playing track stays), or
-  drag it straight onto a playlist or a deck.
+  drag it straight onto a playlist or a deck. Each crate can carry a **note** (occasion, schedule, requests).
+  **Bookmarks** sit at the top: press **M** to bookmark the track you are pre-listening to or the selected
+  tracks (also assignable to a MIDI button). Crates show up in the command search, too.
 - **Fast with large collections and network drives**: tags that were read once and the track lists of slow
   folders are remembered (no database: the folder is still read live in the background and its result wins).
 - On wide monitors the folder browser can sit to the right of the decks; for two monitors, **detach it into
