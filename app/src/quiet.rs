@@ -172,6 +172,33 @@ pub fn set_exclusive(id: &str, on: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Übertragungsweg eines Geräts (`id` wie von cpal) als kurze Bezeichnung, etwa „Bluetooth“ oder „AirPlay“.
+/// So lassen sich gleichnamige Geräte unterscheiden (ein Pioneer meldet sich als Bluetooth- und AirPlay-Gerät).
+/// `None` für eingebaute Geräte und wo unbekannt.
+#[cfg(target_os = "macos")]
+pub fn transport(id: &str) -> Option<&'static str> {
+    let uid = id.strip_prefix("coreaudio:").unwrap_or(id);
+    Some(match &coreaudio::transport(coreaudio::device_by_uid(uid)?)?.to_be_bytes() {
+        b"blue" | b"blea" => "Bluetooth",
+        b"airp" => "AirPlay",
+        b"usb " => "USB",
+        b"hdmi" => "HDMI",
+        b"dprt" => "DisplayPort",
+        b"thun" => "Thunderbolt",
+        b"fwir" => "FireWire",
+        b"pci " => "PCI",
+        b"avb " => "AVB",
+        b"virt" => crate::i18n::tr("virtuell"),
+        b"aggr" => crate::i18n::tr("Aggregat"),
+        _ => return None,
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn transport(_id: &str) -> Option<&'static str> {
+    None
+}
+
 #[cfg(not(target_os = "macos"))]
 pub fn set_exclusive(_id: &str, _on: bool) -> Result<(), String> {
     Ok(())
@@ -251,12 +278,17 @@ mod coreaudio {
     }
 
     pub fn is_airplay(device: ObjectId) -> bool {
+        transport(device) == Some(TRANSPORT_AIRPLAY)
+    }
+
+    /// Übertragungsweg als FourCC (`kAudioDevicePropertyTransportType`).
+    pub fn transport(device: ObjectId) -> Option<u32> {
         let a = addr(TRANSPORT_TYPE);
         let mut kind = 0u32;
         let mut size = 4u32;
         // SAFETY: vier Bytes für den Übertragungsweg (FourCC)
         let status = unsafe { AudioObjectGetPropertyData(device, &a, 0, std::ptr::null(), &mut size, (&mut kind as *mut u32).cast()) };
-        status == 0 && kind == TRANSPORT_AIRPLAY
+        (status == 0).then_some(kind)
     }
 
     pub fn hog_owner(device: ObjectId) -> Option<i32> {

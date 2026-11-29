@@ -56,10 +56,15 @@ pub struct DeviceInfo {
 }
 
 fn device_name(d: &cpal::Device) -> String {
-    d.description()
+    let name = d.description()
         .map(|desc| desc.name().to_owned())
         .or_else(|_| d.id().map(|i| i.to_string()))
-        .unwrap_or_else(|_| "?".into())
+        .unwrap_or_else(|_| "?".into());
+    // Übertragungsweg dazu (Bluetooth, AirPlay, USB …): Manche Geräte gibt es unter gleichem Namen mehrfach
+    match d.id().ok().and_then(|id| crate::quiet::transport(&id.to_string())) {
+        Some(way) if !name.contains(way) => format!("{name} ({way})"),
+        _ => name,
+    }
 }
 
 /// Alle Ausgabegeräte des Standard-Audiosystems.
