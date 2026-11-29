@@ -110,12 +110,12 @@ impl HistoryDialog {
                 });
             }
             Self::DeleteSaved { id, label, count, folder } => {
-                let title = if folder.is_some() { tr("Ordner löschen?") } else { tr("Playlist löschen?") };
+                let title = if folder.is_some() { tr("Ordner löschen?") } else { tr("Kiste löschen?") };
                 window(ctx, title, "playlist-loeschen").show(ctx, |ui| {
                     ui.set_width(360.0);
                     ui.label(RichText::new(label.as_str()).strong());
                     let text = match folder {
-                        Some(lists) => trf("Mit allen {} Playlists darin. Das Löschen lässt sich nicht rückgängig machen; die Musikdateien bleiben, wo sie sind.", &[&*lists]),
+                        Some(lists) => trf("Mit allen {} Kisten darin. Das Löschen lässt sich nicht rückgängig machen; die Musikdateien bleiben, wo sie sind.", &[&*lists]),
                         None => trf("{} Titel. Das Löschen lässt sich nicht rückgängig machen; die Musikdateien bleiben, wo sie sind.", &[&*count]),
                     };
                     ui.label(RichText::new(text).color(theme::dim()));

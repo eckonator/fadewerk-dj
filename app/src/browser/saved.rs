@@ -5,7 +5,7 @@
 
 use eframe::egui::{self, Button, Key, RichText, Sense, vec2};
 
-use super::{Browser, BrowserAction, BrowserCtx, HistView, column_item, folder_column};
+use super::{Browser, BrowserAction, BrowserCtx, HistView, SavedLoad, column_item, folder_column};
 use crate::fonts;
 use crate::i18n::{tr, trf};
 use crate::playlist::DragItem;
@@ -13,9 +13,15 @@ use crate::saved_lists::{Node, SavedList};
 use crate::theme;
 
 /// Symbole im Baum: „Playlists“ selbst, Ordner darin, eine Playlist.
-pub const LISTS_ICON: &str = "🎵";
+pub const LISTS_ICON: &str = "📦";
 const FOLDER_ICON: &str = "🗀";
 const LIST_ICON: &str = "🎶";
+/// Set (Titel für A und B).
+const SET_ICON: &str = "🔀";
+
+fn icon(l: &SavedList) -> &'static str {
+    if l.set { SET_ICON } else { LIST_ICON }
+}
 
 /// Name einer Playlist, ohne Namen ein Platzhalter.
 pub fn list_label(l: &SavedList) -> String {
@@ -34,8 +40,7 @@ struct NodeDrag(String);
 enum NodeMenu {
     NewList,
     NewFolder,
-    Add(usize),
-    Distribute,
+    Load(SavedLoad),
     Rename,
     Delete,
 }
@@ -46,8 +51,8 @@ impl Browser {
         let open = resp.clicked() || resp.secondary_clicked();
         // Gezogener Eintrag auf „Playlists“ = auf die oberste Ebene
         self.node_drop_target(&resp, None, None, out);
-        resp.on_hover_text(tr("Eigene Playlists, in Ordnern sortiert")).context_menu(|ui| {
-            if ui.button(tr("Neue Playlist")).clicked() {
+        resp.on_hover_text(tr("Eigene Plattenkisten: Titel für einen Abend, in Ordnern sortiert")).context_menu(|ui| {
+            if ui.button(tr("Neue Kiste")).clicked() {
                 out.push(BrowserAction::SavedNewList(None));
                 ui.close();
             }
@@ -82,7 +87,7 @@ impl Browser {
         let selected = self.hist == Some(HistView::SavedRoot);
         state
             .show_header(ui, |ui| {
-                root_resp = Some(super::tree_button_drag(ui, &format!("{LISTS_ICON} {}", tr("Playlists")), selected, false));
+                root_resp = Some(super::tree_button_drag(ui, &format!("{LISTS_ICON} {}", tr("Plattenkisten")), selected, false));
             })
             .body(|ui| {
                 if ctx.saved.tree().is_empty() {
@@ -132,7 +137,7 @@ impl Browser {
                     // Wie die Kinder eines aufgeklappten Ordners eingerückt
                     ui.horizontal(|ui| {
                         ui.add_space(ui.spacing().indent);
-                        let resp = super::tree_button_drag(ui, &format!("{LIST_ICON} {}", list_label(list)), selected, true);
+                        let resp = super::tree_button_drag(ui, &format!("{} {}", icon(list), list_label(list)), selected, true);
                         self.node_input(resp, ctx, node, parent, out);
                     });
                 }
@@ -169,7 +174,7 @@ impl Browser {
                     let (label, folder_node) = match node {
                         Node::Folder { name, .. } => (format!("{FOLDER_ICON} {}", folder_label(name)), true),
                         Node::List { id } => match ctx.saved.list(id) {
-                            Some(l) => (format!("{LIST_ICON} {}", list_label(l)), false),
+                            Some(l) => (format!("{} {}", icon(l), list_label(l)), false),
                             None => continue,
                         },
                     };
@@ -201,8 +206,13 @@ impl Browser {
         if resp.double_clicked() {
             self.start_rename(ctx, &id);
         }
+        // Ordner wandern nur im Baum; Playlists lassen sich auch auf Playlist A/B und die Player ziehen
         if resp.drag_started() {
-            resp.dnd_set_drag_payload(NodeDrag(id.clone()));
+            if is_folder {
+                resp.dnd_set_drag_payload(NodeDrag(id.clone()));
+            } else {
+                resp.dnd_set_drag_payload(DragItem::Saved(id.clone()));
+            }
         }
         if is_folder {
             // Eintrag auf einen Ordner gezogen: hinein
@@ -214,11 +224,12 @@ impl Browser {
         }
         let tip = match node {
             Node::List { id } => ctx.saved.list(id).map(|l| trf("{} Titel", &[&l.entries.len()])).unwrap_or_default(),
-            Node::Folder { id, .. } => trf("{} Playlists", &[&ctx.saved.lists_in(id).len()]),
+            Node::Folder { id, .. } => trf("{} Kisten", &[&ctx.saved.lists_in(id).len()]),
         };
+        let set = !is_folder && ctx.saved.list(&id).is_some_and(|l| l.set);
         let mut pick = None;
         resp.on_hover_text(tip).context_menu(|ui| {
-            pick = node_menu(ui, is_folder);
+            pick = node_menu(ui, is_folder, set);
         });
         let Some(m) = pick else { return };
         match m {
@@ -226,15 +237,8 @@ impl Browser {
             NodeMenu::NewFolder => out.push(BrowserAction::SavedNewFolder(Some(id))),
             NodeMenu::Rename => self.start_rename(ctx, &id),
             NodeMenu::Delete => out.push(BrowserAction::SavedDelete(id)),
-            NodeMenu::Add(list) => out.push(BrowserAction::Add { list, paths: self.existing_paths(ctx, &id) }),
-            NodeMenu::Distribute => out.push(BrowserAction::Distribute(self.existing_paths(ctx, &id))),
+            NodeMenu::Load(how) => out.push(BrowserAction::SavedLoad { id, how }),
         }
-    }
-
-    /// Vorhandene Dateien einer Playlist, der Reihe nach.
-    fn existing_paths(&mut self, ctx: &BrowserCtx<'_>, id: &str) -> Vec<std::path::PathBuf> {
-        let Some(l) = ctx.saved.list(id) else { return Vec::new() };
-        l.entries.iter().map(|e| e.path.clone()).filter(|p| *self.exists.entry(p.clone()).or_insert_with(|| p.is_file())).collect()
     }
 
     fn start_rename(&mut self, ctx: &BrowserCtx<'_>, id: &str) {
@@ -270,8 +274,12 @@ impl Browser {
 
     /// Ablegen eines gezogenen Ordners/einer Playlist auf diesem Eintrag: in `folder` vor `before`.
     fn node_drop_target(&mut self, resp: &egui::Response, folder: Option<&str>, before: Option<&str>, out: &mut Vec<BrowserAction>) {
-        let Some(dragged) = egui::DragAndDrop::payload::<NodeDrag>(&resp.ctx) else { return };
-        if dragged.0 == resp_id_hint(folder, before) || !resp.contains_pointer() {
+        let dragged = egui::DragAndDrop::payload::<NodeDrag>(&resp.ctx).map(|d| d.0.clone()).or_else(|| match egui::DragAndDrop::payload::<DragItem>(&resp.ctx).as_deref() {
+            Some(DragItem::Saved(id)) => Some(id.clone()),
+            _ => None,
+        });
+        let Some(dragged) = dragged else { return };
+        if dragged == resp_id_hint(folder, before) || !resp.contains_pointer() {
             return;
         }
         let p = resp.ctx.layer_painter(resp.layer_id);
@@ -282,16 +290,17 @@ impl Browser {
         } else {
             p.rect_stroke(resp.rect, 4.0, stroke, egui::StrokeKind::Inside);
         }
-        if resp.ctx.input(|i| i.pointer.any_released())
-            && let Some(d) = egui::DragAndDrop::take_payload::<NodeDrag>(&resp.ctx)
-        {
-            out.push(BrowserAction::SavedMove { id: d.0.clone(), folder: folder.map(str::to_owned), before: before.map(str::to_owned) });
+        if resp.ctx.input(|i| i.pointer.any_released()) {
+            egui::DragAndDrop::clear_payload(&resp.ctx);
+            out.push(BrowserAction::SavedMove { id: dragged, folder: folder.map(str::to_owned), before: before.map(str::to_owned) });
         }
     }
 
     /// Titel auf eine Playlist im Baum gezogen: ans Ende anhängen.
     fn track_drop_target(&mut self, resp: &egui::Response, id: &str, out: &mut Vec<BrowserAction>) {
-        if !egui::DragAndDrop::has_payload_of_type::<DragItem>(&resp.ctx) || !resp.contains_pointer() {
+        // Eine gezogene Playlist auf einer anderen wird verschoben, nicht hineinkopiert
+        let tracks = egui::DragAndDrop::payload::<DragItem>(&resp.ctx).is_some_and(|d| !matches!(*d, DragItem::Saved(_)));
+        if !tracks || !resp.contains_pointer() {
             return;
         }
         let c = theme::select_accent();
@@ -356,29 +365,29 @@ impl Browser {
         };
         let title = match &folder {
             Some(id) => folder_label(ctx.saved.name(id).unwrap_or_default()),
-            None => tr("Playlists").to_owned(),
+            None => tr("Plattenkisten").to_owned(),
         };
         ui.label(RichText::new(title).font(fonts::bold(17.0)));
         ui.add_space(10.0);
         let empty = ctx.saved.children(folder.as_deref()).is_empty();
         let text = if folder.is_none() && empty {
-            tr("Eigene Playlists zum Vorbereiten: anlegen, Titel aus der Titelliste oder aus Playlist A/B hineinziehen, später auf Playlist A und B verteilen.")
+            tr("Plattenkisten zum Vorbereiten, wie die Kiste Platten für einen Abend: anlegen, Titel aus der Titelliste oder aus Playlist A/B hineinziehen, später auf Playlist A und B verteilen.")
         } else if empty {
             tr("Dieser Ordner ist leer.")
         } else {
-            tr("Links eine Playlist wählen.")
+            tr("Links eine Kiste wählen.")
         };
         ui.label(RichText::new(text).color(theme::dim()));
         ui.add_space(6.0);
         ui.label(
-            RichText::new(tr("Ordner und Playlists lassen sich im Baum verschieben. Rechtsklick: umbenennen, löschen, auf A und B verteilen."))
+            RichText::new(tr("Ordner und Kisten lassen sich im Baum verschieben. Rechtsklick: umbenennen, löschen, auf A und B verteilen."))
                 .size(12.0)
                 .color(theme::faint()),
         );
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().interact_size.y = theme::CTRL_H;
-            if ui.add(Button::new(tr("Neue Playlist")).min_size(vec2(0.0, theme::CTRL_H))).clicked() {
+            if ui.add(Button::new(tr("Neue Kiste")).min_size(vec2(0.0, theme::CTRL_H))).clicked() {
                 out.push(BrowserAction::SavedNewList(folder.clone()));
             }
             let label = if folder.is_some() { tr("Neuer Unterordner") } else { tr("Neuer Ordner") };
@@ -404,37 +413,77 @@ impl Browser {
     }
 }
 
+/// Kisten als Menüeinträge, Ordner als Untermenüs (Menü „Zu Plattenkiste hinzufügen“).
+pub(super) fn crate_menu(ui: &mut egui::Ui, saved: &crate::saved_lists::SavedLists, nodes: &[Node], pick: &mut Option<Option<String>>) {
+    for node in nodes {
+        match node {
+            Node::Folder { name, children, .. } => {
+                ui.menu_button(format!("{FOLDER_ICON} {}", folder_label(name)), |ui| {
+                    if children.is_empty() {
+                        ui.label(RichText::new(tr("leer")).color(theme::faint()));
+                    }
+                    crate_menu(ui, saved, children, pick);
+                });
+            }
+            Node::List { id } => {
+                let Some(l) = saved.list(id) else { continue };
+                if ui.button(format!("{} {}", icon(l), list_label(l))).clicked() {
+                    *pick = Some(Some(id.clone()));
+                }
+            }
+        }
+    }
+}
+
 /// Kennung, die beim Ablegen auf sich selbst nichts bewirkt (Eintrag auf sich selbst gezogen).
 fn resp_id_hint<'a>(folder: Option<&'a str>, before: Option<&'a str>) -> &'a str {
     before.or(folder).unwrap_or("")
 }
 
-fn node_menu(ui: &mut egui::Ui, folder: bool) -> Option<NodeMenu> {
+fn node_menu(ui: &mut egui::Ui, folder: bool, set: bool) -> Option<NodeMenu> {
     let mut pick = None;
+    let keep = tr("Ein gerade laufender Titel bleibt.");
     if folder {
-        if ui.button(tr("Neue Playlist hier")).clicked() {
+        if ui.button(tr("Neue Kiste hier")).clicked() {
             pick = Some(NodeMenu::NewList);
         }
         if ui.button(tr("Neuer Unterordner")).clicked() {
             pick = Some(NodeMenu::NewFolder);
         }
+    } else if set {
+        if ui.button(tr("Set laden (A und B)")).on_hover_text(tr(super::SET_LOAD_HINT)).clicked() {
+            pick = Some(NodeMenu::Load(SavedLoad::Set { replace: true }));
+        }
+        if ui.button(tr("An Playlist A und B anhängen")).on_hover_text(tr("Jeder Titel kommt hinten an seine Seite")).clicked() {
+            pick = Some(NodeMenu::Load(SavedLoad::Set { replace: false }));
+        }
     } else {
         for list in [0usize, 1] {
             if ui.button(trf("An Playlist {} anhängen", &[&theme::deck_letter(list)])).clicked() {
-                pick = Some(NodeMenu::Add(list));
+                pick = Some(NodeMenu::Load(SavedLoad::Append(list)));
             }
         }
         let hint = tr("Abwechselnd ein Titel nach A, der nächste nach B. Passt zum Auto-Fade.");
         if ui.button(tr("Auf Playlist A und B verteilen")).on_hover_text(hint).clicked() {
-            pick = Some(NodeMenu::Distribute);
+            pick = Some(NodeMenu::Load(SavedLoad::Distribute { replace: false }));
         }
+        ui.menu_button(tr("Ersetzen"), |ui| {
+            for list in [0usize, 1] {
+                if ui.button(trf("Playlist {} ersetzen", &[&theme::deck_letter(list)])).on_hover_text(keep).clicked() {
+                    pick = Some(NodeMenu::Load(SavedLoad::Replace(list)));
+                }
+            }
+            if ui.button(tr("A und B ersetzen (verteilt)")).on_hover_text(keep).clicked() {
+                pick = Some(NodeMenu::Load(SavedLoad::Distribute { replace: true }));
+            }
+        });
     }
     ui.separator();
     if ui.button(tr("Umbenennen …")).clicked() {
         pick = Some(NodeMenu::Rename);
     }
     ui.separator();
-    let label = if folder { tr("Ordner löschen …") } else { tr("Playlist löschen …") };
+    let label = if folder { tr("Ordner löschen …") } else { tr("Kiste löschen …") };
     if ui.button(RichText::new(label).color(theme::cue())).clicked() {
         pick = Some(NodeMenu::Delete);
     }

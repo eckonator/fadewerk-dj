@@ -14,6 +14,8 @@ pub enum DragItem {
     Row { list: usize, index: usize },
     /// Mehrere markierte Zeilen aus einer Playlist, aufsteigend.
     Rows { list: usize, indices: Vec<usize> },
+    /// Eine gespeicherte Playlist aus dem Ordnerbrowser (Kennung).
+    Saved(String),
 }
 
 #[derive(Default, Debug, Clone)]

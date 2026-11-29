@@ -415,7 +415,22 @@ impl FadeWerkDjApp {
             PlaylistAction::MoveToOther(i) => self.playlist_action(1 - d, PlaylistAction::Drop { item: DragItem::Row { list: d, index: i }, before: usize::MAX }, now),
             PlaylistAction::Analyze(p) => self.browser_action(BrowserAction::Analyze { paths: vec![p], force: true }, now),
             PlaylistAction::Rate { paths, stars } => self.rate(paths, stars, now),
+            PlaylistAction::SaveAsSaved(which) => self.save_as_saved(which, now),
+            PlaylistAction::AddToSaved { id: Some(id), indices } => self.drop_on_saved(&id, DragItem::Rows { list: d, indices }, None, now),
+            PlaylistAction::AddToSaved { id: None, indices } => {
+                let entries = self.entries_from_playlist(d, &indices);
+                self.new_saved_with(entries);
+            }
             PlaylistAction::Drop { item, before } => match item {
+                DragItem::Saved(id) => {
+                    let items: Vec<(PathBuf, crate::fadewerk::TrackFade)> = self.saved_items(&id).into_iter().map(|(p, f, _)| (p, f)).collect();
+                    let n = items.len();
+                    let at = before.min(self.playlists[d].entries.len());
+                    self.playlists[d].insert_with_fades(at, items);
+                    self.fill_if_empty(d, at);
+                    let name = self.saved.name(&id).unwrap_or_default().to_owned();
+                    self.notify(trf("„{}“: {} Titel in Playlist {}", &[&name, &n, &theme::deck_letter(d)]), now);
+                }
                 DragItem::Files(paths) => {
                     let at = before.min(self.playlists[d].entries.len());
                     self.playlists[d].insert(at, paths);
@@ -491,6 +506,17 @@ impl FadeWerkDjApp {
                 None => return,
             },
             DragItem::Files(paths) => paths,
+            // Gespeicherte Playlist: alle Titel samt Fades hinter den aktuellen, der erste wird geladen
+            DragItem::Saved(id) => {
+                let items: Vec<(PathBuf, crate::fadewerk::TrackFade)> = self.saved_items(&id).into_iter().map(|(p, f, _)| (p, f)).collect();
+                if items.is_empty() {
+                    return;
+                }
+                let at = self.drop_insert_point(d);
+                self.playlists[d].insert_with_fades(at, items);
+                self.load_index(d, at, false, false);
+                return;
+            }
             DragItem::Rows { .. } => return,
         };
         if paths.is_empty() {
@@ -666,7 +692,7 @@ impl FadeWerkDjApp {
             }
             BrowserAction::HistoryRename { date, name } => self.history.rename(&date, &name),
             BrowserAction::SavedNewList(folder) => {
-                let name = tr("Neue Playlist");
+                let name = tr("Neue Kiste");
                 let id = self.saved.new_list(folder.as_deref(), name);
                 self.browser.open_saved(&id, false, Some(name));
             }
@@ -703,9 +729,16 @@ impl FadeWerkDjApp {
             BrowserAction::SavedDrop { id, item, at } => self.drop_on_saved(&id, item, at, now),
             BrowserAction::SavedRemove { id, slots } => {
                 self.saved.remove(&id, &slots);
-                self.notify(trf("{} Einträge aus der Playlist entfernt", &[&slots.len()]), now);
+                self.notify(trf("{} Einträge aus der Kiste entfernt", &[&slots.len()]), now);
             }
             BrowserAction::SavedReorder { id, slots, before } => self.saved.move_entries(&id, &slots, before),
+            BrowserAction::SavedLoad { id, how } => self.load_saved(&id, how, now),
+            BrowserAction::SavedAddPaths { id: Some(id), paths } => self.drop_on_saved(&id, DragItem::Files(paths), None, now),
+            BrowserAction::SavedAddPaths { id: None, paths } => {
+                let entries = paths.into_iter().map(|p| self.saved_entry(p)).collect();
+                self.new_saved_with(entries);
+            }
+            BrowserAction::HistorySaveAs { date, set } => self.history_to_saved(&date, set, now),
             BrowserAction::HistoryRestore(date) => self.restore_history(&date, now),
             BrowserAction::HistoryRemove { date, slots } => {
                 self.history.remove_entries(&date, &slots);

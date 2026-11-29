@@ -20,6 +20,8 @@ const LIST_FORMAT: &str = "fadewerk-dj-playlist";
 const INDEX_FORMAT: &str = "fadewerk-dj-playlists-index";
 const VERSION: u32 = 1;
 const INDEX_FILE: &str = "index.json";
+/// So viele zuletzt befüllte Playlists werden gemerkt.
+const RECENT_MAX: usize = 12;
 /// Tiefer verschachtelte Ordner werden beim Laden flachgeklopft (Schutz vor kaputten Dateien).
 const MAX_DEPTH: usize = 32;
 
@@ -53,6 +55,8 @@ pub struct SavedList {
     pub name: String,
     /// Freitext, etwa Anlass und Ablauf (wird später über der Titelliste gezeigt).
     pub note: String,
+    /// Set: jeder Eintrag gehört zu Playlist A oder B (`Entry::deck`); Laden stellt beide wieder her.
+    pub set: bool,
     pub entries: Vec<Entry>,
 }
 
@@ -66,6 +70,8 @@ struct ListFile {
     name: String,
     #[serde(default)]
     note: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    set: bool,
     #[serde(default)]
     entries: Vec<Entry>,
 }
@@ -78,6 +84,9 @@ struct IndexFile {
     version: u32,
     #[serde(default)]
     tree: Vec<Node>,
+    /// Zuletzt befüllte Playlists, die neueste zuerst (Menü „Zu Playlist hinzufügen“).
+    #[serde(default)]
+    recent: Vec<String>,
 }
 
 fn dir() -> Option<PathBuf> {
@@ -97,6 +106,8 @@ pub struct SavedLists {
     dirty: HashSet<String>,
     deleted: HashSet<String>,
     index_dirty: bool,
+    /// Zuletzt befüllte Playlists, die neueste zuerst.
+    recent: Vec<String>,
     /// Zählt jede Änderung (Browser baut damit seine Titelliste neu).
     generation: u64,
     /// Für neue Kennungen.
@@ -108,7 +119,7 @@ impl SavedLists {
         let mut s = Self::default();
         let Some(dir) = dir() else { return s };
         let Ok(files) = std::fs::read_dir(&dir) else { return s };
-        let mut index: Option<Vec<Node>> = None;
+        let mut index: Option<(Vec<Node>, Vec<String>)> = None;
         for file in files.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")) {
             let Some(stem) = file.file_stem().map(|s| s.to_string_lossy().into_owned()) else { continue };
             let text = match std::fs::read_to_string(&file) {
@@ -135,7 +146,7 @@ impl SavedLists {
                 Err(e) => log::warn!("Playlist {} unlesbar: {e}", file.display()),
             }
         }
-        s.tree = index.unwrap_or_default();
+        (s.tree, s.recent) = index.unwrap_or_default();
         s.repair();
         s
     }
@@ -154,6 +165,8 @@ impl SavedLists {
             self.tree.push(Node::List { id: l.id.clone() });
             changed = true;
         }
+        let lists = &self.lists;
+        self.recent.retain(|id| lists.contains_key(id));
         if changed {
             self.index_dirty = true;
         }
@@ -179,7 +192,7 @@ impl SavedLists {
         }
         if std::mem::take(&mut self.index_dirty) {
             let file = dir.join(INDEX_FILE);
-            let text = serde_json::to_string_pretty(&IndexFile { format: INDEX_FORMAT.into(), version: VERSION, tree: self.tree.clone() }).unwrap_or_default();
+            let text = serde_json::to_string_pretty(&IndexFile { format: INDEX_FORMAT.into(), version: VERSION, tree: self.tree.clone(), recent: self.recent.clone() }).unwrap_or_default();
             if let Err(e) = write_atomic(&file, &text) {
                 log::warn!("Playlist-Baum {} nicht gespeichert: {e}", file.display());
                 self.index_dirty = true;
@@ -284,8 +297,14 @@ impl SavedLists {
 
     /// Neue, leere Playlist am Ende des Ordners. Liefert ihre Kennung.
     pub fn new_list(&mut self, folder: Option<&str>, name: &str) -> String {
+        self.new_list_with(folder, name, false, Vec::new())
+    }
+
+    /// Neue Playlist (oder mit `set` ein Set) mit diesen Einträgen.
+    pub fn new_list_with(&mut self, folder: Option<&str>, name: &str, set: bool, entries: Vec<Entry>) -> String {
         let id = self.new_id("l");
-        self.lists.insert(id.clone(), SavedList { id: id.clone(), name: name.trim().to_owned(), ..Default::default() });
+        self.lists.insert(id.clone(), SavedList { id: id.clone(), name: name.trim().to_owned(), set, entries, ..Default::default() });
+        self.used(&id);
         self.children_mut(folder).push(Node::List { id: id.clone() });
         self.touch(&id);
         self.changed_tree();
@@ -321,6 +340,7 @@ impl SavedLists {
         collect_lists(std::slice::from_ref(&node), &mut gone);
         for l in gone {
             self.lists.remove(&l);
+            self.recent.retain(|r| *r != l);
             self.dirty.remove(&l);
             self.deleted.insert(l);
         }
@@ -356,7 +376,32 @@ impl SavedLists {
         let at = at.unwrap_or(usize::MAX).min(l.entries.len());
         l.entries.splice(at..at, entries);
         self.touch(id);
+        self.used(id);
         n
+    }
+
+    /// Merkt `id` als zuletzt befüllte Playlist.
+    fn used(&mut self, id: &str) {
+        if self.recent.first().is_some_and(|r| r == id) {
+            return;
+        }
+        self.recent.retain(|r| r != id);
+        self.recent.insert(0, id.to_owned());
+        self.recent.truncate(RECENT_MAX);
+        self.index_dirty = true;
+    }
+
+    /// Die zuletzt befüllten Kisten, höchstens `n`, je (Kennung, Name samt Ordnerpfad „Hochzeiten › 2026 › Müller“).
+    pub fn recent_targets(&self, n: usize) -> Vec<(String, String)> {
+        let mut ids: Vec<String> = self.recent.iter().filter(|id| self.lists.contains_key(*id)).cloned().collect();
+        ids.truncate(n);
+        ids.into_iter()
+            .map(|id| {
+                let mut parts: Vec<String> = self.ancestors(&id).iter().filter_map(|f| self.name(f)).map(|n| n.trim().to_owned()).collect();
+                parts.push(self.name(&id).unwrap_or_default().trim().to_owned());
+                (id, parts.join(" › "))
+            })
+            .collect()
     }
 
     /// Entfernt Einträge (Stellen in `entries`).
@@ -500,7 +545,7 @@ fn collect_lists(nodes: &[Node], out: &mut Vec<String>) {
 }
 
 fn list_json(l: &SavedList) -> String {
-    let f = ListFile { format: LIST_FORMAT.into(), version: VERSION, name: l.name.clone(), note: l.note.clone(), entries: l.entries.clone() };
+    let f = ListFile { format: LIST_FORMAT.into(), version: VERSION, name: l.name.clone(), note: l.note.clone(), set: l.set, entries: l.entries.clone() };
     serde_json::to_string_pretty(&f).unwrap_or_default()
 }
 
@@ -522,10 +567,16 @@ fn parse_list(text: &str, id: &str) -> Result<SavedList, String> {
             e.deck = None;
         }
     }
-    Ok(SavedList { id: id.to_owned(), name: f.name, note: f.note, entries })
+    for e in &mut entries {
+        if e.fade.is_some_and(|f| f.is_empty()) {
+            e.fade = None;
+        }
+        e.fade = e.fade.map(|f| f.sanitized());
+    }
+    Ok(SavedList { id: id.to_owned(), name: f.name, note: f.note, set: f.set, entries })
 }
 
-fn parse_index(text: &str) -> Result<Vec<Node>, String> {
+fn parse_index(text: &str) -> Result<(Vec<Node>, Vec<String>), String> {
     if !text.trim_start().starts_with('{') {
         return Err("kein JSON-Objekt".into());
     }
@@ -533,7 +584,7 @@ fn parse_index(text: &str) -> Result<Vec<Node>, String> {
     if !f.format.is_empty() && f.format != INDEX_FORMAT {
         return Err(format!("unbekanntes Format „{}“", f.format));
     }
-    Ok(f.tree)
+    Ok((f.tree, f.recent))
 }
 
 #[cfg(test)]
@@ -615,7 +666,8 @@ mod tests {
             r#"{"tree":[{"type":"folder","id":"f1","name":"A","children":[{"type":"list","id":"l1"},{"type":"list","id":"weg"}]},
                 {"type":"list","id":"l1"},{"type":"list","id":"../x"},{"type":"list","id":"l2"}]}"#,
         )
-        .unwrap();
+        .unwrap()
+        .0;
         s.repair();
         assert_eq!(s.lists_in("f1"), ["l1"]);
         assert_eq!(s.all_lists(), ["l1", "l2", "l3"]);
@@ -624,7 +676,10 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let l = SavedList { id: "l1".into(), name: "Feier".into(), note: "ab 20 Uhr".into(), entries: vec![entry("/Musik/a.mp3")] };
+        let mut e = entry("/Musik/a.mp3");
+        e.deck = Some(1);
+        e.fade = Some(crate::fadewerk::TrackFade { fade_in: Some(crate::fadewerk::Region { start: 1.0, end: 4.0 }), fade_out: None });
+        let l = SavedList { id: "l1".into(), name: "Feier".into(), note: "ab 20 Uhr".into(), set: true, entries: vec![e] };
         assert_eq!(parse_list(&list_json(&l), "l1").unwrap(), l);
     }
 }

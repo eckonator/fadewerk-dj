@@ -45,6 +45,9 @@ pub struct Entry {
     /// Dateigröße, um die Datei nach einem Umzug oder auf einem anderen Rechner wiederzufinden.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
+    /// FadeWerk-Bereiche (nur in gespeicherten Playlists, wandern mit auf Playlist A/B).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fade: Option<crate::fadewerk::TrackFade>,
 }
 
 impl Entry {

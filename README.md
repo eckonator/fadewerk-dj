@@ -169,10 +169,12 @@ view; otherwise in the live view. The choice is remembered.
   time and deck. A track counts once it has been audible on master for 30 seconds; tracks until 6 am belong
   to the day before. Name a day, remove entries, export it as M3U8, CSV or FadeWerk DJ history file, import
   such files or any M3U playlist, and “Restore” fills playlists A and B again the way the day was played.
-- **Saved playlists**: below the history, “Playlists” holds your own playlists, sorted into folders as deep as
-  you like. Drag tracks from the track list or from playlist A/B onto a playlist (or into its open track
-  list, also to reorder), move playlists and folders around in the tree, and append a playlist to A or B or
-  spread it across both.
+- **Crates**: below the history, “Crates” holds your own track lists for an evening, sorted into folders as
+  deep as you like. Drag tracks from the track list, the history or playlist A/B onto a crate (or into its
+  open track list, also to reorder), or right-click tracks → “Add to crate”. Fade ranges travel along. Save
+  playlist A or B as a crate, or both as a **set** that remembers which track belongs to A and which to B.
+  Append a crate to A or B, spread it across both, replace a playlist with it (a playing track stays), or
+  drag it straight onto a playlist or a deck.
 - **Fast with large collections and network drives**: tags that were read once and the track lists of slow
   folders are remembered (no database: the folder is still read live in the background and its result wins).
 - On wide monitors the folder browser can sit to the right of the decks; for two monitors, **detach it into
@@ -318,7 +320,7 @@ Code comments are in German; issues and contributions in English are welcome.
 | `FW_PREVIEW=1` | Pre-listens to the second track in the demo. |
 | `FW_SELECT=1` | Selects tracks 2 to 4 in the folder browser. |
 | `FW_HISTORY=1` | Creates two example days in the history (one with a missing file) and opens the newer one. |
-| `FW_SAVED=1` | Creates example saved playlists in folders and opens one (`FW_SAVED=ordner`: a folder). |
+| `FW_SAVED=1` | Creates example crates in folders and opens one (`FW_SAVED=ordner`: a folder, `FW_SAVED=set`: the example set). |
 | `FW_TAGS=1` | Opens “Track info & tags” for the first track. |
 | `FW_BPM=1` | Analyzes the missing BPM and keys of the start folder. |
 | `FW_RATINGS=1` | Gives the demo tracks sample star ratings (not saved). |

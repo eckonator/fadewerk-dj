@@ -75,6 +75,10 @@ pub enum PlaylistAction {
     ResetAllFades,
     /// Im Fade-Editor vorhören: Bereich allein oder Übergang mit dem Nachbartitel.
     FadePreview(usize, Kind),
+    /// Diese Playlist bzw. (`None`) A und B als Set unter „Playlists“ speichern.
+    SaveAsSaved(Option<usize>),
+    /// Titel (Stellen) in eine gespeicherte Playlist aufnehmen (`None` = in eine neue).
+    AddToSaved { id: Option<String>, indices: Vec<usize> },
 }
 
 /// Höhe des aufgeklappten Fade-Editors unter einer Zeile.
@@ -128,6 +132,8 @@ pub struct TrackInfo<'a> {
     pub harmonic: Harmonic,
     /// Kompakte Ansicht: einzeilige, flachere Zeilen (Titel · Interpret).
     pub compact: bool,
+    /// Plattenkisten (Menü „Zu Plattenkiste hinzufügen“).
+    pub saved: &'a crate::saved_lists::SavedLists,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -306,6 +312,20 @@ pub fn show(
                     ui.close();
                 }
             });
+            ui.separator();
+            let save = ui
+                .add_enabled(!pl.entries.is_empty(), egui::Button::new(tr("Als Kiste speichern")))
+                .on_hover_text(tr("Legt unter „Plattenkisten“ im Ordnerbrowser eine Kiste mit den Titeln dieser Playlist an, samt Fade-Bereichen"));
+            if save.clicked() {
+                out.push(PlaylistAction::SaveAsSaved(Some(list)));
+            }
+            let set = ui
+                .add(egui::Button::new(tr("A und B als Set speichern")))
+                .on_hover_text(tr("Speichert beide Playlists zusammen; beim Laden kommt jeder Titel wieder auf seine Seite"));
+            if set.clicked() {
+                out.push(PlaylistAction::SaveAsSaved(None));
+            }
+            ui.separator();
             let check = ui
                 .add_enabled(!pl.entries.is_empty(), egui::Button::new(tr("Playlist prüfen …")))
                 .on_hover_text(tr("Vor dem Auftritt: findet fehlende, verschobene, nicht abspielbare und noch nicht analysierte Titel."));
@@ -721,6 +741,9 @@ pub fn show(
                     Some(s) => s.iter().filter_map(|&k| pl.entries.get(k).cloned()).collect(),
                     None => vec![path.clone()],
                 };
+                if let Some(id) = crate::browser::add_to_saved_menu(ui, key_info.saved) {
+                    out.push(PlaylistAction::AddToSaved { id, indices: several.clone().unwrap_or_else(|| vec![i]) });
+                }
                 let current = several.is_none().then(|| key_info.ratings.stars(path, metas.get(path)));
                 if let Some(stars) = crate::browser::rating_menu(ui, current) {
                     out.push(PlaylistAction::Rate { paths, stars });
