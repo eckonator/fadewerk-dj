@@ -20,6 +20,8 @@ const LIST_FORMAT: &str = "fadewerk-dj-playlist";
 const INDEX_FORMAT: &str = "fadewerk-dj-playlists-index";
 const VERSION: u32 = 1;
 const INDEX_FILE: &str = "index.json";
+/// Kennung der Merkliste: feste Kiste ganz oben, steht nicht im Baum, lässt sich nicht löschen oder umbenennen.
+pub const MERKLISTE: &str = "merkliste";
 /// So viele zuletzt befüllte Playlists werden gemerkt.
 const RECENT_MAX: usize = 12;
 /// Tiefer verschachtelte Ordner werden beim Laden flachgeklopft (Schutz vor kaputten Dateien).
@@ -148,7 +150,38 @@ impl SavedLists {
         }
         (s.tree, s.recent) = index.unwrap_or_default();
         s.repair();
+        s.ensure_merkliste();
         s
+    }
+
+    /// Legt die Merkliste an, falls es sie noch nicht gibt (gespeichert wird sie erst, wenn etwas hineinkommt).
+    pub fn ensure_merkliste(&mut self) {
+        self.lists.entry(MERKLISTE.to_owned()).or_insert_with(|| SavedList { id: MERKLISTE.to_owned(), name: "Merkliste".into(), ..Default::default() });
+    }
+
+    /// Steht dieser Titel schon in der Kiste?
+    pub fn contains(&self, id: &str, path: &std::path::Path) -> bool {
+        self.lists.get(id).is_some_and(|l| l.entries.iter().any(|e| e.path == path))
+    }
+
+    /// Notiz einer Kiste (Anlass, Ablauf, Wünsche).
+    pub fn set_note(&mut self, id: &str, note: &str) {
+        if let Some(l) = self.lists.get_mut(id)
+            && l.note != note
+        {
+            l.note = note.to_owned();
+            self.touch(id);
+        }
+    }
+
+    /// Alle Einträge einer Kiste entfernen (Merkliste leeren).
+    pub fn clear(&mut self, id: &str) {
+        if let Some(l) = self.lists.get_mut(id)
+            && !l.entries.is_empty()
+        {
+            l.entries.clear();
+            self.touch(id);
+        }
     }
 
     /// Bringt Baum und Playlists in Einklang: Verweise auf fehlende Playlists und doppelte Einträge
@@ -159,7 +192,7 @@ impl SavedLists {
         let before = count_nodes(&tree);
         self.tree = clean(tree, &self.lists, &mut seen, 0);
         let mut changed = count_nodes(&self.tree) != before;
-        let mut orphans: Vec<&SavedList> = self.lists.values().filter(|l| !seen.contains(&l.id)).collect();
+        let mut orphans: Vec<&SavedList> = self.lists.values().filter(|l| !seen.contains(&l.id) && l.id != MERKLISTE).collect();
         orphans.sort_by_key(|l| crate::browser::fold(&l.name));
         for l in orphans {
             self.tree.push(Node::List { id: l.id.clone() });
@@ -253,8 +286,7 @@ impl SavedLists {
         out
     }
 
-    /// Alle Playlists, der Reihe nach wie im Baum.
-    #[cfg(test)]
+    /// Alle Playlists, der Reihe nach wie im Baum (ohne Merkliste).
     pub fn all_lists(&self) -> Vec<String> {
         let mut out = Vec::new();
         collect_lists(&self.tree, &mut out);
@@ -323,6 +355,9 @@ impl SavedLists {
     }
 
     pub fn rename(&mut self, id: &str, name: &str) {
+        if id == MERKLISTE {
+            return;
+        }
         let name = name.trim().to_owned();
         if let Some(l) = self.lists.get_mut(id) {
             l.name = name;
@@ -335,6 +370,9 @@ impl SavedLists {
 
     /// Löscht eine Playlist oder einen Ordner samt Inhalt.
     pub fn delete(&mut self, id: &str) {
+        if id == MERKLISTE {
+            return;
+        }
         let Some(node) = take(&mut self.tree, id) else { return };
         let mut gone = Vec::new();
         collect_lists(std::slice::from_ref(&node), &mut gone);
@@ -453,7 +491,8 @@ fn count_nodes(nodes: &[Node]) -> usize {
 fn clean(nodes: Vec<Node>, lists: &HashMap<String, SavedList>, seen: &mut HashSet<String>, depth: usize) -> Vec<Node> {
     let mut out = Vec::new();
     for n in nodes {
-        if !valid_id(n.id()) || !seen.insert(n.id().to_owned()) {
+        // Die Merkliste steht nie im Baum
+        if !valid_id(n.id()) || n.id() == MERKLISTE || !seen.insert(n.id().to_owned()) {
             continue;
         }
         match n {
@@ -672,6 +711,22 @@ mod tests {
         assert_eq!(s.lists_in("f1"), ["l1"]);
         assert_eq!(s.all_lists(), ["l1", "l2", "l3"]);
         assert!(s.index_dirty);
+    }
+
+    #[test]
+    fn merkliste_stays_out_of_the_tree() {
+        let mut s = SavedLists::default();
+        s.ensure_merkliste();
+        s.repair();
+        assert!(s.tree().is_empty());
+        s.insert(MERKLISTE, None, vec![entry("/a")]);
+        assert!(s.contains(MERKLISTE, std::path::Path::new("/a")));
+        s.delete(MERKLISTE);
+        s.rename(MERKLISTE, "Anders");
+        assert!(!s.move_node(MERKLISTE, None, None));
+        assert_eq!(s.list(MERKLISTE).unwrap().name, "Merkliste");
+        s.clear(MERKLISTE);
+        assert!(s.list(MERKLISTE).unwrap().entries.is_empty());
     }
 
     #[test]

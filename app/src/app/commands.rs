@@ -2,6 +2,7 @@
 //! Statuszeile und Befehlssuche: Arbeitsweise, Modell der Statuszeile, Einträge und Ausführung der Befehle.
 
 use super::*;
+use crate::browser::SavedLoad;
 use crate::statusbar::SysLine;
 
 impl FadeWerkDjApp {
@@ -128,6 +129,21 @@ impl FadeWerkDjApp {
         add(tr("Alles leeren (beide Playlists und Player) …").into(), lists, "", PaletteCmd::ClearAll);
         add(onoff(self.fadewerk, tr("FadeWerk-Modus")), lists, "", PaletteCmd::Playlist(0, PlaylistAction::FadeWerk(!self.fadewerk)));
 
+        // Plattenkisten: zeigen, laden, verteilen
+        let crates = tr("Plattenkisten");
+        add(tr("Neue Kiste").into(), crates, "", PaletteCmd::Browser(BrowserAction::SavedNewList(None)));
+        add(tr("Merkliste zeigen").into(), crates, "M", PaletteCmd::ShowCrate(crate::saved_lists::MERKLISTE.to_owned()));
+        for id in self.saved.all_lists() {
+            let Some(l) = self.saved.list(&id) else { continue };
+            let name = crate::browser::saved::list_label(l);
+            add(trf("Kiste zeigen: {}", &[&name]), crates, "", PaletteCmd::ShowCrate(id.clone()));
+            if l.set {
+                add(trf("Set laden: {}", &[&name]), crates, "", PaletteCmd::Browser(BrowserAction::SavedLoad { id, how: SavedLoad::Set { replace: true } }));
+            } else {
+                add(trf("Kiste auf A und B verteilen: {}", &[&name]), crates, "", PaletteCmd::Browser(BrowserAction::SavedLoad { id, how: SavedLoad::Distribute { replace: false } }));
+            }
+        }
+
         let folders = tr("Ordner");
         add(tr("Ordner hinzufügen …").into(), folders, "", PaletteCmd::Browser(BrowserAction::AddRoot));
         add(tr("Ordner neu einlesen").into(), folders, if mac { "⌘R" } else { "F5" }, PaletteCmd::Refresh);
@@ -201,6 +217,7 @@ impl FadeWerkDjApp {
             PaletteCmd::Playlist(d, a) => self.playlist_action(d, a, now),
             PaletteCmd::Setting(a) => self.settings_action(a, ctx, now),
             PaletteCmd::Browser(a) => self.browser_action(a, now),
+            PaletteCmd::ShowCrate(id) => self.reveal_saved(&id, None),
             PaletteCmd::Fullscreen => self.toggle_fullscreen = true,
             PaletteCmd::Zoom(z) => self.set_zoom(ctx, z),
             PaletteCmd::Slide => self.browser_slid = !self.browser_slid,
@@ -288,6 +305,8 @@ enum PaletteCmd {
     /// Volle Optik: alle Sparmaßnahmen aus und Plattenspieler an.
     FullLook,
     Lock,
+    /// Kiste im Ordnerbrowser zeigen.
+    ShowCrate(String),
 }
 
 /// `FW_BATTERY=<Prozent>[,netz]` (nur Debug): Akkustand vortäuschen, um die Farben zu prüfen.

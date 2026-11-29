@@ -106,6 +106,8 @@ pub enum Control {
     Pad(usize),
     Mic,
     Record,
+    /// Vorgehörten bzw. markierten Titel auf die Merkliste (wie Taste M).
+    Bookmark,
 }
 
 /// Gruppe in der Liste der Einstellungen.
@@ -148,7 +150,7 @@ impl Control {
                 v.push(Control::Kill(d, band));
             }
         }
-        v.extend([Control::Master, Control::HeadMix, Control::HeadVolume, Control::Mic, Control::Record]);
+        v.extend([Control::Master, Control::HeadMix, Control::HeadVolume, Control::Mic, Control::Record, Control::Bookmark]);
         v.extend([Control::Crossfader, Control::Auto, Control::Fade, Control::BassSwap, Control::AutoSync]);
         v.extend((0..fw_engine::FX_SLOTS).map(Control::Pad));
         v
@@ -160,7 +162,7 @@ impl Control {
             | Control::Pfl(d) | Control::Reverse(d) | Control::Repeat(d) | Control::Loop(d, _) | Control::Pitch(d) | Control::Filter(d) => {
                 Group::Deck(d)
             }
-            Control::Volume(_) | Control::Eq(..) | Control::Kill(..) | Control::Master | Control::HeadMix | Control::HeadVolume | Control::Mic | Control::Record => {
+            Control::Volume(_) | Control::Eq(..) | Control::Kill(..) | Control::Master | Control::HeadMix | Control::HeadVolume | Control::Mic | Control::Record | Control::Bookmark => {
                 Group::Mixer
             }
             Control::Crossfader | Control::Auto | Control::Fade | Control::BassSwap | Control::AutoSync => Group::AutoFade,
@@ -207,6 +209,7 @@ impl Control {
             Control::Pad(i) => trf("Pad {}", &[&(i + 1)]),
             Control::Mic => tr("Mikrofon").into(),
             Control::Record => tr("Aufnahme").into(),
+            Control::Bookmark => tr("Merkliste").into(),
         }
     }
 

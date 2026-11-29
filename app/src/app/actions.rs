@@ -733,6 +733,11 @@ impl FadeWerkDjApp {
             }
             BrowserAction::SavedReorder { id, slots, before } => self.saved.move_entries(&id, &slots, before),
             BrowserAction::SavedLoad { id, how } => self.load_saved(&id, how, now),
+            BrowserAction::SavedNote { id, note } => self.saved.set_note(&id, &note),
+            BrowserAction::SavedClear(id) => {
+                self.saved.clear(&id);
+                self.notify(tr("Merkliste geleert"), now);
+            }
             BrowserAction::SavedAddPaths { id: Some(id), paths } => self.drop_on_saved(&id, DragItem::Files(paths), None, now),
             BrowserAction::SavedAddPaths { id: None, paths } => {
                 let entries = paths.into_iter().map(|p| self.saved_entry(p)).collect();

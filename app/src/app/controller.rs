@@ -119,6 +119,10 @@ impl FadeWerkDjApp {
             Control::Pad(slot) => self.mixer_action(MixerAction::Fx { slot, to_master: true }, now),
             Control::Mic => self.mixer_action(MixerAction::Mic, now),
             Control::Record => self.mixer_action(MixerAction::Record, now),
+            Control::Bookmark => {
+                let ctx = self.repaint_ctx.clone();
+                self.bookmark(&ctx, now);
+            }
             _ => {}
         }
     }

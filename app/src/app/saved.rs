@@ -168,6 +168,41 @@ impl FadeWerkDjApp {
         }
     }
 
+    /// Taste M bzw. MIDI „Merkliste“: legt den vorgehörten Titel auf die Merkliste, sonst die markierten Titel
+    /// der Liste, in die zuletzt geklickt wurde (Ordner oder Playlist A/B). Doppelte kommen nicht noch einmal dazu.
+    pub(super) fn bookmark(&mut self, ctx: &egui::Context, now: f64) {
+        let previewing = self.preview.as_ref().filter(|p| p.clip.is_none()).map(|p| p.path.clone());
+        let paths: Vec<PathBuf> = match previewing {
+            Some(p) => vec![p],
+            None => match crate::keynav::focused(ctx) {
+                Some(crate::keynav::KeyList::Browser) => self.browser.selected_paths(),
+                Some(crate::keynav::KeyList::Playlist(d)) => crate::playlist_ui::marked_paths(ctx, d, &self.playlists[d]),
+                None => Vec::new(),
+            },
+        };
+        if paths.is_empty() {
+            self.notify(tr("Merkliste: erst einen Titel vorhören oder markieren, dann M drücken"), now);
+            return;
+        }
+        let id = crate::saved_lists::MERKLISTE;
+        let mut new: Vec<PathBuf> = paths.into_iter().filter(|p| !self.saved.contains(id, p)).collect();
+        new.dedup();
+        if new.is_empty() {
+            self.notify(tr("Steht schon auf der Merkliste"), now);
+            return;
+        }
+        let text = match new.as_slice() {
+            [one] => {
+                let m = self.metas.get(one).cloned().unwrap_or_else(|| TrackMeta::from_filename(one));
+                trf("„{}“ auf der Merkliste", &[&m.title])
+            }
+            many => trf("{} Titel auf der Merkliste", &[&many.len()]),
+        };
+        let entries = new.into_iter().map(|p| self.saved_entry(p)).collect();
+        self.saved.insert(id, None, entries);
+        self.notify(text, now);
+    }
+
     /// Eintrag mit den bekannten Angaben, damit die Playlist auch ohne Datei lesbar bleibt.
     pub(super) fn saved_entry(&self, path: PathBuf) -> Entry {
         let meta = self.metas.get(&path).cloned().unwrap_or_else(|| TrackMeta::from_filename(&path));
@@ -194,6 +229,8 @@ impl FadeWerkDjApp {
         let mut entries: Vec<Entry> = tracks.iter().take(6).cloned().map(|p| self.saved_entry(p)).collect();
         entries.insert(2, Entry { path: "/gibt/es/nicht/Unbekannt - Verschollen.mp3".into(), title: if en { "Lost Track" } else { "Verschollen" }.into(), artist: if en { "Unknown" } else { "Unbekannt" }.into(), ..Default::default() });
         self.saved.insert(&l, None, entries);
+        let note = if en { "First dance at 9 pm, then party hits. No techno." } else { "Eröffnungstanz um 21 Uhr, danach Partyhits. Kein Techno." };
+        self.saved.set_note(&l, note);
         // Ein Set: abwechselnd A und B
         let entries = tracks.iter().rev().take(4).enumerate().map(|(k, p)| Entry { deck: Some((k % 2) as u8), ..self.saved_entry(p.clone()) }).collect();
         let p = self.saved.new_list_with(None, party, true, entries);

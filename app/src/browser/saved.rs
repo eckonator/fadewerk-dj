@@ -9,7 +9,7 @@ use super::{Browser, BrowserAction, BrowserCtx, HistView, SavedLoad, column_item
 use crate::fonts;
 use crate::i18n::{tr, trf};
 use crate::playlist::DragItem;
-use crate::saved_lists::{Node, SavedList};
+use crate::saved_lists::{MERKLISTE, Node, SavedList};
 use crate::theme;
 
 /// Symbole im Baum: „Playlists“ selbst, Ordner darin, eine Playlist.
@@ -19,12 +19,24 @@ const LIST_ICON: &str = "🎶";
 /// Set (Titel für A und B).
 const SET_ICON: &str = "🔀";
 
-fn icon(l: &SavedList) -> &'static str {
-    if l.set { SET_ICON } else { LIST_ICON }
+/// Merkliste.
+const MARK_ICON: &str = "📌";
+
+pub(super) fn icon(l: &SavedList) -> &'static str {
+    if l.id == MERKLISTE {
+        MARK_ICON
+    } else if l.set {
+        SET_ICON
+    } else {
+        LIST_ICON
+    }
 }
 
 /// Name einer Playlist, ohne Namen ein Platzhalter.
 pub fn list_label(l: &SavedList) -> String {
+    if l.id == MERKLISTE {
+        return tr("Merkliste").to_owned();
+    }
     if l.name.trim().is_empty() { tr("Ohne Namen").to_owned() } else { l.name.trim().to_owned() }
 }
 
@@ -43,6 +55,8 @@ enum NodeMenu {
     Load(SavedLoad),
     Rename,
     Delete,
+    /// Merkliste leeren.
+    Clear,
 }
 
 impl Browser {
@@ -90,8 +104,14 @@ impl Browser {
                 root_resp = Some(super::tree_button_drag(ui, &format!("{LISTS_ICON} {}", tr("Plattenkisten")), selected, false));
             })
             .body(|ui| {
-                if ctx.saved.tree().is_empty() {
-                    ui.label(RichText::new(tr("noch leer")).font(fonts::list(12.0)).color(theme::faint()));
+                // Merkliste immer zuoberst
+                if let Some(l) = ctx.saved.list(MERKLISTE) {
+                    let selected = self.hist.as_ref() == Some(&HistView::SavedList(MERKLISTE.to_owned()));
+                    ui.horizontal(|ui| {
+                        ui.add_space(ui.spacing().indent);
+                        let resp = super::tree_button_drag(ui, &format!("{} {}", icon(l), list_label(l)), selected, true);
+                        self.node_input(resp, ctx, &Node::List { id: MERKLISTE.to_owned() }, None, out);
+                    });
                 }
                 self.saved_nodes(ui, ctx, ctx.saved.tree(), None, &expand, out);
             });
@@ -164,7 +184,13 @@ impl Browser {
             let nodes = ctx.saved.children(*folder);
             let next = chain.get(k);
             last = Some(folder_column(ui, ("col-saved", *folder), w, h, |ui| {
-                if nodes.is_empty() {
+                if folder.is_none()
+                    && let Some(l) = ctx.saved.list(MERKLISTE)
+                {
+                    let selected = self.hist.as_ref() == Some(&HistView::SavedList(MERKLISTE.to_owned()));
+                    let resp = column_item(ui, &format!("{} {}", icon(l), list_label(l)), selected, false, false).interact(Sense::drag());
+                    self.node_input(resp, ctx, &Node::List { id: MERKLISTE.to_owned() }, None, out);
+                } else if nodes.is_empty() {
                     ui.label(RichText::new(tr("leer")).font(fonts::list(12.0)).color(theme::faint()));
                 }
                 for node in nodes {
@@ -203,7 +229,8 @@ impl Browser {
             }
             self.hist = Some(view);
         }
-        if resp.double_clicked() {
+        let mark = id == MERKLISTE;
+        if resp.double_clicked() && !mark {
             self.start_rename(ctx, &id);
         }
         // Ordner wandern nur im Baum; Playlists lassen sich auch auf Playlist A/B und die Player ziehen
@@ -218,18 +245,21 @@ impl Browser {
             // Eintrag auf einen Ordner gezogen: hinein
             self.node_drop_target(&resp, Some(&id), None, out);
         } else {
-            // Eintrag auf eine Playlist gezogen: davor; Titel darauf: hinein
-            self.node_drop_target(&resp, parent, Some(&id), out);
+            // Eintrag auf eine Playlist gezogen: davor; Titel darauf: hinein. Die Merkliste steht fest oben
+            if !mark {
+                self.node_drop_target(&resp, parent, Some(&id), out);
+            }
             self.track_drop_target(&resp, &id, out);
         }
         let tip = match node {
+            Node::List { id } if mark => ctx.saved.list(id).map(|l| trf("{} Titel · Taste M legt den vorgehörten oder die markierten Titel hierher", &[&l.entries.len()])).unwrap_or_default(),
             Node::List { id } => ctx.saved.list(id).map(|l| trf("{} Titel", &[&l.entries.len()])).unwrap_or_default(),
             Node::Folder { id, .. } => trf("{} Kisten", &[&ctx.saved.lists_in(id).len()]),
         };
         let set = !is_folder && ctx.saved.list(&id).is_some_and(|l| l.set);
         let mut pick = None;
         resp.on_hover_text(tip).context_menu(|ui| {
-            pick = node_menu(ui, is_folder, set);
+            pick = node_menu(ui, is_folder, set, mark);
         });
         let Some(m) = pick else { return };
         match m {
@@ -238,6 +268,7 @@ impl Browser {
             NodeMenu::Rename => self.start_rename(ctx, &id),
             NodeMenu::Delete => out.push(BrowserAction::SavedDelete(id)),
             NodeMenu::Load(how) => out.push(BrowserAction::SavedLoad { id, how }),
+            NodeMenu::Clear => out.push(BrowserAction::SavedClear(id)),
         }
     }
 
@@ -397,6 +428,46 @@ impl Browser {
         });
     }
 
+    /// Notiz einer Kiste über ihrer Titelliste: ohne Notiz ein schmaler Hinweis zum Anlegen, sonst der Text;
+    /// ein Klick bearbeitet ihn. Wegklicken übernimmt, Esc verwirft.
+    pub(super) fn note_area(&mut self, ui: &mut egui::Ui, id: &str, note: &str, out: &mut Vec<BrowserAction>) {
+        if let Some((nid, text, focus)) = self.note_edit.as_mut().filter(|n| n.0 == id) {
+            let r = ui.add(
+                egui::TextEdit::multiline(text)
+                    .hint_text(tr("Anlass, Ablauf, Wünsche … (z. B. „Eröffnungstanz 21 Uhr, danach Schlager“)"))
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY),
+            );
+            if std::mem::take(focus) {
+                r.request_focus();
+            }
+            if ui.input(|i| i.key_pressed(Key::Escape)) {
+                self.note_edit = None;
+            } else if r.lost_focus() {
+                out.push(BrowserAction::SavedNote { id: nid.clone(), note: text.trim_end().to_owned() });
+                self.note_edit = None;
+            }
+            return;
+        }
+        let resp = if note.trim().is_empty() {
+            ui.add(Button::new(RichText::new(tr("+ Notiz")).size(12.0).color(theme::faint())).frame(false)).on_hover_text(tr("Notiz zu dieser Kiste: Anlass, Ablauf, Wünsche"))
+        } else {
+            let frame = egui::Frame::new().fill(theme::select_accent().gamma_multiply(0.07)).stroke(egui::Stroke::new(1.0, theme::select_accent().gamma_multiply(0.35))).corner_radius(4.0).inner_margin(egui::Margin::symmetric(8, 5));
+            frame
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(egui::Label::new(RichText::new(note.trim()).size(12.5).color(theme::dim())).wrap());
+                })
+                .response
+                .interact(Sense::click())
+                .on_hover_cursor(egui::CursorIcon::Text)
+                .on_hover_text(tr("Klicken zum Bearbeiten"))
+        };
+        if resp.clicked() {
+            self.note_edit = Some((id.to_owned(), note.to_owned(), true));
+        }
+    }
+
     /// Zeigt eine gespeicherte Playlist bzw. einen Ordner und klappt den Baum bis dorthin auf.
     /// Mit `rename` steht der Name gleich zum Überschreiben bereit (neu angelegt).
     pub fn open_saved(&mut self, id: &str, folder: bool, rename: Option<&str>) {
@@ -440,7 +511,7 @@ fn resp_id_hint<'a>(folder: Option<&'a str>, before: Option<&'a str>) -> &'a str
     before.or(folder).unwrap_or("")
 }
 
-fn node_menu(ui: &mut egui::Ui, folder: bool, set: bool) -> Option<NodeMenu> {
+fn node_menu(ui: &mut egui::Ui, folder: bool, set: bool, mark: bool) -> Option<NodeMenu> {
     let mut pick = None;
     let keep = tr("Ein gerade laufender Titel bleibt.");
     if folder {
@@ -479,6 +550,15 @@ fn node_menu(ui: &mut egui::Ui, folder: bool, set: bool) -> Option<NodeMenu> {
         });
     }
     ui.separator();
+    if mark {
+        if ui.button(RichText::new(tr("Merkliste leeren")).color(theme::cue())).clicked() {
+            pick = Some(NodeMenu::Clear);
+        }
+        if pick.is_some() {
+            ui.close();
+        }
+        return pick;
+    }
     if ui.button(tr("Umbenennen …")).clicked() {
         pick = Some(NodeMenu::Rename);
     }
