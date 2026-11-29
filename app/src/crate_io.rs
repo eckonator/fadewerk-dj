@@ -194,6 +194,7 @@ mod tests {
                 Entry { path: "/gibt/es/nicht.mp3".into(), ..Default::default() },
                 Entry { path: b, title: "B".into(), deck: Some(1), ..Default::default() },
             ],
+            smart: None,
         };
         let out = tmp.join("stick");
         std::fs::create_dir_all(&out).unwrap();

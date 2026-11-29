@@ -181,6 +181,8 @@ view; otherwise in the live view. The choice is remembered.
   files** into a folder, e.g. on a USB stick: the tracks are numbered in order and come with a playlist and a
   crate file, so the whole folder can be imported again elsewhere. Import crates, history files or M3U/M3U8
   playlists; missing tracks are looked for in your music folders.
+  **Smart crates** remember folders, filters and sorting (e.g. “Rock, 1980–1989, 4 stars and up”): opening one
+  shows what matches right now, so new tracks join by themselves. Load it onto A/B or freeze it as a fixed crate.
 - **Fast with large collections and network drives**: tags that were read once and the track lists of slow
   folders are remembered (no database: the folder is still read live in the background and its result wins).
 - On wide monitors the folder browser can sit to the right of the decks; for two monitors, **detach it into

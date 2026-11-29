@@ -2,6 +2,7 @@
 //! Aktionen der Oberflächenmodule (Player, Mixer, Auto-Fade, Playlists, Ordnerbrowser) ausführen.
 
 use super::*;
+use crate::browser::SavedLoad;
 
 impl FadeWerkDjApp {
     /// Player leeren: Titel aus der Engine nehmen, die Platte gleitet hinaus.
@@ -422,6 +423,8 @@ impl FadeWerkDjApp {
                 self.new_saved_with(entries);
             }
             PlaylistAction::Drop { item, before } => match item {
+                // Intelligente Kiste: gefundene Titel kommen hinten an, sobald die Suche durch ist
+                DragItem::Saved(id) if self.saved.is_smart(&id) => self.load_saved(&id, SavedLoad::Append(d), now),
                 DragItem::Saved(id) => {
                     let items: Vec<(PathBuf, crate::fadewerk::TrackFade)> = self.saved_items(&id).into_iter().map(|(p, f, _)| (p, f)).collect();
                     let n = items.len();
@@ -506,6 +509,10 @@ impl FadeWerkDjApp {
                 None => return,
             },
             DragItem::Files(paths) => paths,
+            DragItem::Saved(id) if self.saved.is_smart(&id) => {
+                self.load_saved(&id, SavedLoad::Append(d), now);
+                return;
+            }
             // Gespeicherte Playlist: alle Titel samt Fades hinter den aktuellen, der erste wird geladen
             DragItem::Saved(id) => {
                 let items: Vec<(PathBuf, crate::fadewerk::TrackFade)> = self.saved_items(&id).into_iter().map(|(p, f, _)| (p, f)).collect();
@@ -737,6 +744,27 @@ impl FadeWerkDjApp {
             BrowserAction::SavedExport { id, format } => self.export_saved(&id, format, now),
             BrowserAction::SavedExportFiles(id) => self.export_saved_files(&id, now),
             BrowserAction::SavedImport(folder) => self.import_saved(folder),
+            BrowserAction::SmartSave(smart, name) => {
+                let id = self.saved.new_smart(None, &name, (*smart).clone());
+                self.browser.open_smart(&id, &name, *smart);
+                self.notify(trf("Intelligente Kiste „{}“ angelegt", &[&name]), now);
+            }
+            BrowserAction::SmartUpdate { id, smart } => {
+                self.saved.set_smart(&id, *smart);
+                self.notify(tr("Intelligente Kiste geändert"), now);
+            }
+            BrowserAction::SmartLoad { name, paths, how } => {
+                let items = paths.into_iter().map(|p| (p, crate::fadewerk::TrackFade::default(), None)).collect();
+                self.load_items(&name, items, how, now);
+            }
+            BrowserAction::SmartFreeze { name, paths } => {
+                let entries: Vec<Entry> = paths.into_iter().map(|p| self.saved_entry(p)).collect();
+                let n = entries.len();
+                let name = trf("{} (fest)", &[&name]);
+                let id = self.saved.new_list_with(None, &name, false, entries);
+                self.reveal_saved(&id, Some(&name));
+                self.notify(trf("Gespeichert unter „Plattenkisten“: {} Titel", &[&n]), now);
+            }
             BrowserAction::SavedClear(id) => {
                 self.saved.clear(&id);
                 self.notify(tr("Merkliste geleert"), now);

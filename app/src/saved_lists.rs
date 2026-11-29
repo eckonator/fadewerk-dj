@@ -60,6 +60,21 @@ pub struct SavedList {
     /// Set: jeder Eintrag gehört zu Playlist A oder B (`Entry::deck`); Laden stellt beide wieder her.
     pub set: bool,
     pub entries: Vec<Entry>,
+    /// Intelligente Kiste: statt fester Einträge Ordner, Suchfilter und Sortierung (keine Datenbank: geöffnet wird
+    /// die passende Ansicht im Ordnerbrowser, gezählt wird, was der Filter in dem Moment findet).
+    pub smart: Option<Smart>,
+}
+
+/// Gespeicherte Ansicht einer intelligenten Kiste.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Smart {
+    pub folders: Vec<PathBuf>,
+    pub search: crate::search::AdvancedSearch,
+    /// Text der Schnellsuche über der Titelliste.
+    pub filter: String,
+    /// Spaltenschlüssel und absteigend.
+    pub sort: Option<(String, bool)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -76,6 +91,8 @@ struct ListFile {
     set: bool,
     #[serde(default)]
     entries: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    smart: Option<Smart>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -332,6 +349,31 @@ impl SavedLists {
         self.new_list_with(folder, name, false, Vec::new())
     }
 
+    /// Neue intelligente Kiste.
+    pub fn new_smart(&mut self, folder: Option<&str>, name: &str, smart: Smart) -> String {
+        let id = self.new_id("l");
+        self.lists.insert(id.clone(), SavedList { id: id.clone(), name: name.trim().to_owned(), smart: Some(smart), ..Default::default() });
+        self.children_mut(folder).push(Node::List { id: id.clone() });
+        self.touch(&id);
+        self.changed_tree();
+        id
+    }
+
+    /// Neue Ansicht für eine intelligente Kiste.
+    pub fn set_smart(&mut self, id: &str, smart: Smart) {
+        if let Some(l) = self.lists.get_mut(id)
+            && l.smart.is_some()
+        {
+            l.smart = Some(smart);
+            self.touch(id);
+        }
+    }
+
+    /// Ist das eine intelligente Kiste?
+    pub fn is_smart(&self, id: &str) -> bool {
+        self.lists.get(id).is_some_and(|l| l.smart.is_some())
+    }
+
     /// Neue Playlist (oder mit `set` ein Set) mit diesen Einträgen.
     pub fn new_list_with(&mut self, folder: Option<&str>, name: &str, set: bool, entries: Vec<Entry>) -> String {
         let id = self.new_id("l");
@@ -431,7 +473,7 @@ impl SavedLists {
 
     /// Die zuletzt befüllten Kisten, höchstens `n`, je (Kennung, Name samt Ordnerpfad „Hochzeiten › 2026 › Müller“).
     pub fn recent_targets(&self, n: usize) -> Vec<(String, String)> {
-        let mut ids: Vec<String> = self.recent.iter().filter(|id| self.lists.contains_key(*id)).cloned().collect();
+        let mut ids: Vec<String> = self.recent.iter().filter(|id| self.lists.get(*id).is_some_and(|l| l.smart.is_none())).cloned().collect();
         ids.truncate(n);
         ids.into_iter()
             .map(|id| {
@@ -584,7 +626,7 @@ fn collect_lists(nodes: &[Node], out: &mut Vec<String>) {
 }
 
 pub(crate) fn list_json(l: &SavedList) -> String {
-    let f = ListFile { format: LIST_FORMAT.into(), version: VERSION, name: l.name.clone(), note: l.note.clone(), set: l.set, entries: l.entries.clone() };
+    let f = ListFile { format: LIST_FORMAT.into(), version: VERSION, name: l.name.clone(), note: l.note.clone(), set: l.set, entries: l.entries.clone(), smart: l.smart.clone() };
     serde_json::to_string_pretty(&f).unwrap_or_default()
 }
 
@@ -612,7 +654,7 @@ pub(crate) fn parse_list(text: &str, id: &str) -> Result<SavedList, String> {
         }
         e.fade = e.fade.map(|f| f.sanitized());
     }
-    Ok(SavedList { id: id.to_owned(), name: f.name, note: f.note, set: f.set, entries })
+    Ok(SavedList { id: id.to_owned(), name: f.name, note: f.note, set: f.set, entries, smart: f.smart.filter(|s| !s.folders.is_empty()) })
 }
 
 fn parse_index(text: &str) -> Result<(Vec<Node>, Vec<String>), String> {
@@ -734,7 +776,13 @@ mod tests {
         let mut e = entry("/Musik/a.mp3");
         e.deck = Some(1);
         e.fade = Some(crate::fadewerk::TrackFade { fade_in: Some(crate::fadewerk::Region { start: 1.0, end: 4.0 }), fade_out: None });
-        let l = SavedList { id: "l1".into(), name: "Feier".into(), note: "ab 20 Uhr".into(), set: true, entries: vec![e] };
+        let l = SavedList { id: "l1".into(), name: "Feier".into(), note: "ab 20 Uhr".into(), set: true, entries: vec![e], smart: None };
         assert_eq!(parse_list(&list_json(&l), "l1").unwrap(), l);
+        let mut search = crate::search::AdvancedSearch::default();
+        search.genre = "Rock".into();
+        search.year = ("1980".into(), "1989".into());
+        let smart = Smart { folders: vec!["/Musik".into()], search, filter: "live".into(), sort: Some(("bpm".into(), true)) };
+        let l = SavedList { id: "l2".into(), name: "80er Rock".into(), smart: Some(smart), ..Default::default() };
+        assert_eq!(parse_list(&list_json(&l), "l2").unwrap(), l);
     }
 }
