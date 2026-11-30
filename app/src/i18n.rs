@@ -451,6 +451,7 @@ fn en(de: &str) -> Option<&'static str> {
         "Leise im Hintergrund" => "Quiet background",
         "Dance" => "Dance",
         "Rock" => "Rock",
+        "Hip-Hop" => "Hip-hop",
         "Pop" => "Pop",
         "Schlager" => "Schlager",
         "Klassik" => "Classical",

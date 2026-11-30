@@ -1397,8 +1397,8 @@ impl Browser {
                 }
             }
             // Virtuelle Ordner unter den echten
-            self.history_tree(ui, ctx, out);
             self.saved_tree(ui, ctx, out);
+            self.history_tree(ui, ctx, out);
         });
     }
 
@@ -1570,15 +1570,15 @@ impl Browser {
                         let input = folder_input(ui, resp, selected, self.menu_count(selected), root.user);
                         self.apply_folder_input(&root.path, input, out);
                     }
-                    let history = self.hist.as_ref().is_some_and(HistView::is_history);
-                    let resp = column_item(ui, &format!("🕘 {}", tr("Historie")), self.hist == Some(HistView::Root), history, true);
-                    self.history_root_input(resp, ctx, out);
                     let saved = self.hist.as_ref().is_some_and(|h| !h.is_history());
                     let resp = column_item(ui, &format!("{} {}", saved::LISTS_ICON, tr("Plattenkisten")), self.hist == Some(HistView::SavedRoot), saved, true);
                     if !saved && saved::spring(&resp) {
                         self.hist = Some(HistView::SavedRoot);
                     }
                     self.saved_root_input(resp, ctx, out);
+                    let history = self.hist.as_ref().is_some_and(HistView::is_history);
+                    let resp = column_item(ui, &format!("🕘 {}", tr("Historie")), self.hist == Some(HistView::Root), history, true);
+                    self.history_root_input(resp, ctx, out);
                 });
                 if self.hist.as_ref().is_some_and(HistView::is_history) {
                     last = folder_column(ui, "col-history", w, h, |ui| {
