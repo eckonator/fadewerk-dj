@@ -2736,60 +2736,49 @@ fn list_tools(ui: &mut egui::Ui, ctx: &BrowserCtx<'_>, rows: &[PathBuf], rows_mi
             (true, false) => trf("Alle {} Titel des Ordners", &[&n]) + what,
             (true, true) => trf("Alle {} Titel der Liste", &[&n]) + what,
         };
-        // Ganz rechts: abwechselnd auf A und B verteilen, A und B in ihren Farben
-        let (ca, cb) = (theme::deck_color(0), theme::deck_color(1));
-        let mut job = egui::text::LayoutJob::default();
-        let font = egui::TextStyle::Button.resolve(ui.style());
-        let fmt = |c| egui::TextFormat::simple(font.clone(), c);
-        job.append(theme::deck_letter(0), 0.0, fmt(ca));
-        job.append("/", 0.0, fmt(theme::dim()));
-        job.append(theme::deck_letter(1), 0.0, fmt(cb));
-        job.append(&format!(" {}", tr("verteilen")), 0.0, fmt(theme::ink()));
-        // Rahmen links und oben in der Farbe von A, rechts und unten in der von B (selbst gezeichnet)
-        let b = Button::new(job).stroke(egui::Stroke::NONE).fill(ca.gamma_multiply(0.06));
-        let tip = whom(tr(" abwechselnd auf Playlist A und B verteilen: ein Titel nach A, der nächste nach B (passt zum Auto-Fade)"));
-        let resp = ui.add_enabled(n > 0, b);
-        let r = ui.visuals().widgets.inactive.corner_radius.nw as f32;
-        let fade = if n > 0 { 0.6 } else { 0.3 };
-        split_border(ui.painter(), resp.rect.shrink(0.5), r, egui::Stroke::new(1.0, ca.gamma_multiply(fade)), egui::Stroke::new(1.0, cb.gamma_multiply(fade)));
-        if resp.on_hover_text(tip).clicked() {
-            out.push(BrowserAction::Distribute(paths.to_vec()));
+        // Ganz rechts eine Tastengruppe: an A, an B, abwechselnd verteilen
+        let tips = [
+            whom(&trf(" hinten an Playlist {} anhängen", &[&theme::deck_letter(0)])),
+            whom(&trf(" hinten an Playlist {} anhängen", &[&theme::deck_letter(1)])),
+            whom(tr(" abwechselnd auf Playlist A und B verteilen: ein Titel nach A, der nächste nach B (passt zum Auto-Fade)")),
+        ];
+        match playlist_group(ui, n > 0, &tips) {
+            Some(2) => out.push(BrowserAction::Distribute(paths.to_vec())),
+            Some(list) => out.push(BrowserAction::Add { list, paths: paths.to_vec() }),
+            None => {}
         }
-        for list in [1usize, 0] {
-            let c = theme::deck_color(list);
-            let letter = theme::deck_letter(list);
-            let b = Button::new(RichText::new(trf("In Playlist {}", &[&letter])).color(c).strong())
-                .fill(c.gamma_multiply(0.12))
-                .stroke(egui::Stroke::new(1.0, c.gamma_multiply(0.6)));
-            let tip = whom(&trf(" hinten an Playlist {} anhängen", &[&letter]));
-            if ui.add_enabled(n > 0, b).on_hover_text(tip).clicked() {
-                out.push(BrowserAction::Add { list, paths: paths.to_vec() });
-            }
-        }
+        // Seltener gebraucht: Analysieren, Tags online, Beliebtheit in einem Menü
         // Angaben aus dem Tag zählen als bekannt; Titel mit noch ungelesenen Tags gelten als offen
         let missing = if sel_rows.is_empty() { rows_missing_analysis } else { sel_rows.iter().filter(|p| !analyzed(ctx, p)).count() };
-        let tip = if missing == 0 {
-            tr("BPM und Tonart sind überall bekannt")
-        } else if sel_rows.is_empty() {
-            tr("Fehlende BPM und Tonarten der Titel in der Liste im Hintergrund ermitteln (Angaben aus den Tags werden übernommen)")
+        let tools = tools_button(ui, n > 0).on_hover_text(if sel_rows.is_empty() {
+            tr("Analysieren, Tags online ergänzen, Beliebtheit – für die Titel der Liste")
         } else {
-            tr("Fehlende BPM und Tonarten der ausgewählten Titel im Hintergrund ermitteln (Angaben aus den Tags werden übernommen)")
-        };
-        if ui.add_enabled(missing > 0, Button::new(tr("Analysieren"))).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
-            out.push(BrowserAction::Analyze { paths: paths.to_vec(), force: false });
-        }
-        let tip = if sel_rows.is_empty() {
-            tr("Tags der Titel in der Liste online ergänzen (erst Übersicht, dann schreiben)")
-        } else {
-            tr("Tags der ausgewählten Titel online ergänzen (erst Übersicht, dann schreiben)")
-        };
-        if ui.add_enabled(!paths.is_empty() && !virt, Button::new(tr("Tags online"))).on_hover_text(tip).clicked() {
-            out.push(BrowserAction::OnlineTags(paths.to_vec()));
-        }
-        let tip = if sel_rows.is_empty() { tr(POPULARITY_HINT) } else { tr("Wie oft die ausgewählten Titel bei ListenBrainz gehört werden, im Vergleich zum größten Hit des Albums. Gefragt wird mit Interpret und Titel.") };
-        if ui.add_enabled(!paths.is_empty(), Button::new(tr("Beliebtheit"))).on_hover_text(tip).clicked() {
-            out.push(BrowserAction::Popularity(paths.to_vec()));
-        }
+            tr("Analysieren, Tags online ergänzen, Beliebtheit – für die ausgewählten Titel")
+        });
+        egui::Popup::menu(&tools).show(|ui| {
+            let tip = if missing == 0 {
+                tr("BPM und Tonart sind überall bekannt")
+            } else if sel_rows.is_empty() {
+                tr("Fehlende BPM und Tonarten der Titel in der Liste im Hintergrund ermitteln (Angaben aus den Tags werden übernommen)")
+            } else {
+                tr("Fehlende BPM und Tonarten der ausgewählten Titel im Hintergrund ermitteln (Angaben aus den Tags werden übernommen)")
+            };
+            if ui.add_enabled(missing > 0, Button::new(tr("Analysieren (BPM, Tonart)"))).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
+                out.push(BrowserAction::Analyze { paths: paths.to_vec(), force: false });
+            }
+            let tip = if sel_rows.is_empty() {
+                tr("Tags der Titel in der Liste online ergänzen (erst Übersicht, dann schreiben)")
+            } else {
+                tr("Tags der ausgewählten Titel online ergänzen (erst Übersicht, dann schreiben)")
+            };
+            if ui.add_enabled(!paths.is_empty() && !virt, Button::new(tr("Tags online ergänzen …"))).on_hover_text(tip).clicked() {
+                out.push(BrowserAction::OnlineTags(paths.to_vec()));
+            }
+            let tip = if sel_rows.is_empty() { tr(POPULARITY_HINT) } else { tr("Wie oft die ausgewählten Titel bei ListenBrainz gehört werden, im Vergleich zum größten Hit des Albums. Gefragt wird mit Interpret und Titel.") };
+            if ui.add_enabled(!paths.is_empty(), Button::new(tr("Beliebtheit abfragen"))).on_hover_text(tip).clicked() {
+                out.push(BrowserAction::Popularity(paths.to_vec()));
+            }
+        });
         if let Some(date) = history
             && ui.add_enabled(!rows.is_empty(), Button::new(tr("Wiederherstellen"))).on_hover_text(tr(RESTORE_HINT)).clicked()
         {
@@ -2800,31 +2789,62 @@ fn list_tools(ui: &mut egui::Ui, ctx: &BrowserCtx<'_>, rows: &[PathBuf], rows_mi
     .inner
 }
 
-/// Rahmen mit abgerundeten Ecken (Radius `r`): links und oben in `first`, rechts und unten in `second`; die Farbe
-/// wechselt in der Mitte der Ecken oben rechts und unten links.
-fn split_border(p: &egui::Painter, rect: Rect, r: f32, first: egui::Stroke, second: egui::Stroke) {
-    let r = r.min(rect.width() / 2.0).min(rect.height() / 2.0);
-    // Viertelkreis um `c` von Winkel `a0` nach `a1` (Bogenmaß, y nach unten)
-    let arc = |pts: &mut Vec<egui::Pos2>, c: egui::Pos2, a0: f32, a1: f32| {
-        for k in 0..=8 {
-            let a = a0 + (a1 - a0) * k as f32 / 8.0;
-            pts.push(c + vec2(a.cos(), a.sin()) * r);
+/// Taste „Werkzeuge“ mit kleinem Dreieck nach unten (öffnet ein Menü).
+fn tools_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text_w = ui.painter().layout_no_wrap(tr("Werkzeuge").to_owned(), font.clone(), theme::ink()).size().x;
+    let pad = ui.spacing().button_padding.x;
+    let size = vec2(pad + text_w + 8.0 + 8.0 + pad, theme::CTRL_H);
+    let resp = ui.add_enabled(enabled, Button::new("").min_size(size));
+    let color = ui.style().interact(&resp).fg_stroke.color;
+    let color = if enabled { color } else { ui.visuals().weak_text_color() };
+    let r = resp.rect;
+    ui.painter().text(egui::pos2(r.left() + pad, r.center().y), egui::Align2::LEFT_CENTER, tr("Werkzeuge"), font, color);
+    let c = egui::pos2(r.right() - pad - 4.0, r.center().y + 1.0);
+    ui.painter().add(egui::Shape::convex_polygon(vec![c + vec2(-4.0, -2.5), c + vec2(4.0, -2.5), c + vec2(0.0, 2.5)], color, egui::Stroke::NONE));
+    resp
+}
+
+/// Tastengruppe „→ A | → B | A/B“ mit gemeinsamem Rahmen: A und B in ihren Farben, Verteilen neutral.
+/// Liefert den angeklickten Teil (0 = A, 1 = B, 2 = verteilen).
+fn playlist_group(ui: &mut egui::Ui, enabled: bool, tips: &[String; 3]) -> Option<usize> {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let labels = [format!("→ {}", theme::deck_letter(0)), format!("→ {}", theme::deck_letter(1)), format!("{}/{}", theme::deck_letter(0), theme::deck_letter(1))];
+    let colors = [theme::deck_color(0), theme::deck_color(1), theme::ink()];
+    let pad = ui.spacing().button_padding.x + 4.0;
+    let widths: Vec<f32> = labels.iter().map(|l| ui.painter().layout_no_wrap(l.clone(), font.clone(), theme::ink()).size().x + 2.0 * pad).collect();
+    let seg_w = widths.iter().cloned().fold(0.0, f32::max);
+    let (rect, _) = ui.allocate_exact_size(vec2(seg_w * 3.0, theme::CTRL_H), Sense::hover());
+    let v = ui.visuals().clone();
+    let radius = v.widgets.inactive.corner_radius;
+    let p = ui.painter();
+    p.rect_filled(rect, radius, v.widgets.inactive.weak_bg_fill);
+    let mut clicked = None;
+    for k in 0..3 {
+        let seg = Rect::from_min_size(rect.min + vec2(seg_w * k as f32, 0.0), vec2(seg_w, rect.height()));
+        let resp = ui.interact(seg, ui.id().with(("pl-group", k)), if enabled { Sense::click() } else { Sense::hover() });
+        if enabled && (resp.hovered() || resp.is_pointer_button_down_on()) {
+            let fill = if resp.is_pointer_button_down_on() { v.widgets.active.weak_bg_fill } else { v.widgets.hovered.weak_bg_fill };
+            let cr = egui::CornerRadius {
+                nw: if k == 0 { radius.nw } else { 0 },
+                sw: if k == 0 { radius.sw } else { 0 },
+                ne: if k == 2 { radius.ne } else { 0 },
+                se: if k == 2 { radius.se } else { 0 },
+            };
+            p.rect_filled(seg, cr, fill);
         }
-    };
-    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
-    let (tl, tr_, br, bl) = (rect.left_top() + vec2(r, r), rect.right_top() + vec2(-r, r), rect.right_bottom() + vec2(-r, -r), rect.left_bottom() + vec2(r, -r));
-    // Links und oben: von der Mitte der Ecke unten links über oben links bis zur Mitte der Ecke oben rechts
-    let mut a = Vec::new();
-    arc(&mut a, bl, 3.0 * FRAC_PI_4, PI);
-    arc(&mut a, tl, PI, PI + FRAC_PI_2);
-    arc(&mut a, tr_, PI + FRAC_PI_2, 2.0 * PI - FRAC_PI_4);
-    p.add(egui::Shape::line(a, first));
-    // Rechts und unten: der Rest
-    let mut b = Vec::new();
-    arc(&mut b, tr_, -FRAC_PI_4, 0.0);
-    arc(&mut b, br, 0.0, FRAC_PI_2);
-    arc(&mut b, bl, FRAC_PI_2, 3.0 * FRAC_PI_4);
-    p.add(egui::Shape::line(b, second));
+        let color = if enabled { colors[k] } else { v.weak_text_color() };
+        let font = if k < 2 { fonts::bold(font.size) } else { font.clone() };
+        p.text(seg.center(), egui::Align2::CENTER_CENTER, &labels[k], font, color);
+        if k > 0 {
+            p.vline(seg.left(), seg.y_range().shrink(5.0), egui::Stroke::new(1.0, theme::line()));
+        }
+        if resp.on_hover_text(&tips[k]).clicked() {
+            clicked = Some(k);
+        }
+    }
+    p.rect_stroke(rect, radius, v.widgets.inactive.bg_stroke, egui::StrokeKind::Inside);
+    clicked
 }
 
 /// Eintrag im Ordnerbaum, ausgewählt mit Rahmen in der Auswahlfarbe. Selbst gezeichnet mit fester Größe:
