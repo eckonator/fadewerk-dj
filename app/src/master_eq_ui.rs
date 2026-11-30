@@ -37,8 +37,9 @@ const ROOM: [Builtin; 6] = [
 ];
 
 /// … und für Musikrichtungen.
-const MUSIC: [Builtin; 5] = [
+const MUSIC: [Builtin; 6] = [
     Builtin { key: "dance", name: "Dance", gains: [5.0, 3.0, -1.0, 0.0, 1.0, 3.0] },
+    Builtin { key: "hiphop", name: "Hip-Hop", gains: [6.0, 3.0, -2.0, 1.0, 2.0, 1.0] },
     Builtin { key: "rock", name: "Rock", gains: [4.0, 2.0, -1.0, 1.0, 3.0, 3.0] },
     Builtin { key: "pop", name: "Pop", gains: [-1.0, 1.0, 2.0, 2.0, 1.0, 0.0] },
     Builtin { key: "schlager", name: "Schlager", gains: [2.0, 1.0, 0.0, 1.0, 2.0, 2.0] },

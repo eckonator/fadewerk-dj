@@ -170,11 +170,11 @@ view; otherwise in the live view. The choice is remembered.
 - **Track info & tags**: right-click a track to view and edit its tags. **Find tags online** (AcoustID and
   MusicBrainz, only when you ask for it) fills in missing title, artist, album, year, genre and cover, for one
   track or a whole folder, with an undo log.
-- **History**: below the folders, “History” lists every day with the tracks that were played, in order, with
+- **History**: below the crates, “History” lists every day with the tracks that were played, in order, with
   time and deck. A track counts once it has been audible on master for 30 seconds; tracks until 6 am belong
   to the day before. Name a day, remove entries, export it as M3U8, CSV or FadeWerk DJ history file, import
   such files or any M3U playlist, and “Restore” fills playlists A and B again the way the day was played.
-- **Crates**: below the history, “Crates” holds your own track lists for an evening, sorted into folders as
+- **Crates**: below the folders, “Crates” holds your own track lists for an evening, sorted into folders as
   deep as you like. Drag tracks from the track list, the history or playlist A/B onto a crate – folders spring
   open when you pause over them, and the tree scrolls at its edge – (or into its
   open track list, also to reorder), or right-click tracks → “Add to crate”. Fade ranges travel along. Save
