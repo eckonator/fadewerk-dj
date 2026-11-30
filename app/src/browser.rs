@@ -2813,7 +2813,7 @@ fn playlist_group(ui: &mut egui::Ui, enabled: bool, tips: &[String; 3]) -> Optio
     let colors = [theme::deck_color(0), theme::deck_color(1), theme::ink()];
     let pad = ui.spacing().button_padding.x + 4.0;
     // Vor „A/B“ zwei sich S-förmig kreuzende Pfeile (verteilen), statt eines Textpfeils
-    const CROSS_W: f32 = 14.0;
+    const CROSS_W: f32 = 12.0;
     const CROSS_GAP: f32 = 5.0;
     let text_w: Vec<f32> = labels.iter().map(|l| ui.painter().layout_no_wrap(l.clone(), font.clone(), theme::ink()).size().x).collect();
     let widths: Vec<f32> = text_w.iter().enumerate().map(|(k, w)| w + 2.0 * pad + if k == 2 { CROSS_W + CROSS_GAP } else { 0.0 }).collect();
@@ -2841,7 +2841,11 @@ fn playlist_group(ui: &mut egui::Ui, enabled: bool, tips: &[String; 3]) -> Optio
         let font = if k < 2 { fonts::bold(font.size) } else { font.clone() };
         if k == 2 {
             let left = seg.center().x - (CROSS_W + CROSS_GAP + text_w[k]) / 2.0;
-            paint_cross_arrows(p, Rect::from_center_size(egui::pos2(left + CROSS_W / 2.0, seg.center().y), vec2(CROSS_W, 10.0)), color);
+            // So hoch wie die Großbuchstaben, mittig auf ihnen (Mitte der Zeile liegt wegen der Unterlängen etwas tiefer)
+            // Linien samt Pfeilspitzen (`CROSS_HEAD`) bleiben innerhalb der Höhe der Großbuchstaben
+            let cap = font.size * 0.64;
+            let y = seg.center().y;
+            paint_cross_arrows(p, Rect::from_center_size(egui::pos2(left + CROSS_W / 2.0, y), vec2(CROSS_W, cap - 2.0 * CROSS_HEAD)), color);
             p.text(egui::pos2(left + CROSS_W + CROSS_GAP, seg.center().y), egui::Align2::LEFT_CENTER, &labels[k], font, color);
         } else {
             p.text(seg.center(), egui::Align2::CENTER_CENTER, &labels[k], font, color);
@@ -2857,23 +2861,29 @@ fn playlist_group(ui: &mut egui::Ui, enabled: bool, tips: &[String; 3]) -> Optio
     clicked
 }
 
+/// Größe der Pfeilspitzen der gekreuzten Pfeile.
+const CROSS_HEAD: f32 = 1.8;
+
 /// Zwei Pfeile nach rechts, die sich S-förmig kreuzen (oben → unten, unten → oben): Symbol für „verteilen“.
 fn paint_cross_arrows(p: &egui::Painter, r: Rect, color: egui::Color32) {
-    let stroke = egui::Stroke::new(1.5, color);
-    let head = 3.0;
+    let stroke = egui::Stroke::new(1.4, color);
+    let head = CROSS_HEAD;
+    // S-Kurve, dann ein kurzes gerades Stück, damit die Spitzen waagerecht auf den Text zeigen
+    let straight = 3.0;
     let tip_x = r.right();
+    let end_x = tip_x - straight;
     for (from, to) in [(r.top(), r.bottom()), (r.bottom(), r.top())] {
         let a = egui::pos2(r.left(), from);
-        let b = egui::pos2(tip_x - 1.0, to);
+        let b = egui::pos2(end_x, to);
         let mid = (a.x + b.x) / 2.0;
-        let curve = egui::epaint::CubicBezierShape::from_points_stroke(
+        p.add(egui::epaint::CubicBezierShape::from_points_stroke(
             [a, egui::pos2(mid, from), egui::pos2(mid, to), b],
             false,
             egui::Color32::TRANSPARENT,
             stroke,
-        );
-        p.add(curve);
+        ));
         let tip = egui::pos2(tip_x, to);
+        p.line_segment([b, tip], stroke);
         p.line_segment([tip, tip + vec2(-head, -head)], stroke);
         p.line_segment([tip, tip + vec2(-head, head)], stroke);
     }
