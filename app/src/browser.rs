@@ -2812,7 +2812,11 @@ fn playlist_group(ui: &mut egui::Ui, enabled: bool, tips: &[String; 3]) -> Optio
     let labels = [format!("→ {}", theme::deck_letter(0)), format!("→ {}", theme::deck_letter(1)), format!("{}/{}", theme::deck_letter(0), theme::deck_letter(1))];
     let colors = [theme::deck_color(0), theme::deck_color(1), theme::ink()];
     let pad = ui.spacing().button_padding.x + 4.0;
-    let widths: Vec<f32> = labels.iter().map(|l| ui.painter().layout_no_wrap(l.clone(), font.clone(), theme::ink()).size().x + 2.0 * pad).collect();
+    // Vor „A/B“ zwei sich S-förmig kreuzende Pfeile (verteilen), statt eines Textpfeils
+    const CROSS_W: f32 = 14.0;
+    const CROSS_GAP: f32 = 5.0;
+    let text_w: Vec<f32> = labels.iter().map(|l| ui.painter().layout_no_wrap(l.clone(), font.clone(), theme::ink()).size().x).collect();
+    let widths: Vec<f32> = text_w.iter().enumerate().map(|(k, w)| w + 2.0 * pad + if k == 2 { CROSS_W + CROSS_GAP } else { 0.0 }).collect();
     let seg_w = widths.iter().cloned().fold(0.0, f32::max);
     let (rect, _) = ui.allocate_exact_size(vec2(seg_w * 3.0, theme::CTRL_H), Sense::hover());
     let v = ui.visuals().clone();
@@ -2835,7 +2839,13 @@ fn playlist_group(ui: &mut egui::Ui, enabled: bool, tips: &[String; 3]) -> Optio
         }
         let color = if enabled { colors[k] } else { v.weak_text_color() };
         let font = if k < 2 { fonts::bold(font.size) } else { font.clone() };
-        p.text(seg.center(), egui::Align2::CENTER_CENTER, &labels[k], font, color);
+        if k == 2 {
+            let left = seg.center().x - (CROSS_W + CROSS_GAP + text_w[k]) / 2.0;
+            paint_cross_arrows(p, Rect::from_center_size(egui::pos2(left + CROSS_W / 2.0, seg.center().y), vec2(CROSS_W, 10.0)), color);
+            p.text(egui::pos2(left + CROSS_W + CROSS_GAP, seg.center().y), egui::Align2::LEFT_CENTER, &labels[k], font, color);
+        } else {
+            p.text(seg.center(), egui::Align2::CENTER_CENTER, &labels[k], font, color);
+        }
         if k > 0 {
             p.vline(seg.left(), seg.y_range().shrink(5.0), egui::Stroke::new(1.0, theme::line()));
         }
@@ -2845,6 +2855,28 @@ fn playlist_group(ui: &mut egui::Ui, enabled: bool, tips: &[String; 3]) -> Optio
     }
     p.rect_stroke(rect, radius, v.widgets.inactive.bg_stroke, egui::StrokeKind::Inside);
     clicked
+}
+
+/// Zwei Pfeile nach rechts, die sich S-förmig kreuzen (oben → unten, unten → oben): Symbol für „verteilen“.
+fn paint_cross_arrows(p: &egui::Painter, r: Rect, color: egui::Color32) {
+    let stroke = egui::Stroke::new(1.5, color);
+    let head = 3.0;
+    let tip_x = r.right();
+    for (from, to) in [(r.top(), r.bottom()), (r.bottom(), r.top())] {
+        let a = egui::pos2(r.left(), from);
+        let b = egui::pos2(tip_x - 1.0, to);
+        let mid = (a.x + b.x) / 2.0;
+        let curve = egui::epaint::CubicBezierShape::from_points_stroke(
+            [a, egui::pos2(mid, from), egui::pos2(mid, to), b],
+            false,
+            egui::Color32::TRANSPARENT,
+            stroke,
+        );
+        p.add(curve);
+        let tip = egui::pos2(tip_x, to);
+        p.line_segment([tip, tip + vec2(-head, -head)], stroke);
+        p.line_segment([tip, tip + vec2(-head, head)], stroke);
+    }
 }
 
 /// Eintrag im Ordnerbaum, ausgewählt mit Rahmen in der Auswahlfarbe. Selbst gezeichnet mit fester Größe:
