@@ -2133,6 +2133,13 @@ impl Browser {
         let rows_clip = self.rows_clip;
         let mut seen_clip = Rect::NOTHING;
         let picked = &mut self.picked;
+        // Spalte „#“ nur so breit wie die längste Nummer (mindestens zwei Ziffern) plus kleiner Abstand zum Titel
+        let digits = rows.len().max(1).ilog10() as usize + 1;
+        let num_w = {
+            let font = egui::FontId::monospace(11.0);
+            let w = ui.painter().layout_no_wrap("0".repeat(digits.max(2)), font, theme::faint()).size().x;
+            (w + 4.0).ceil()
+        };
         let table_id = ("tracks", self.table_gen, fill_key, &cols, hist_cols, deck_col);
         ui.visuals_mut().selection.bg_fill = theme::row_selected();
         // Text ausgewählter Zeilen behält seine Farbe (egui färbt ihn sonst einheitlich ein)
@@ -2157,7 +2164,7 @@ impl Browser {
                 // Ohne das hält egui die Tabelle mindestens 200 Punkte hoch und bläht den Ordnerbereich auf
                 .min_scrolled_height(0.0)
                 .column(Column::exact(30.0))
-                .column(Column::exact(40.0));
+                .column(Column::exact(num_w));
             if let Some(r) = scroll_row {
                 table = table.scroll_to_row(r, None);
             }
