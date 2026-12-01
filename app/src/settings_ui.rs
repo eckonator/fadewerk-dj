@@ -817,7 +817,7 @@ impl SettingsUi {
             }
         });
         card(ui, tr("Klangregelung"), |ui| {
-            let info = tr("Passt den Klang an Raum und Anlage an, etwa wenn ein Saal dröhnt oder die Boxen wenig Bass haben. Wirkt nur auf die Lautsprecher, nicht auf Kopfhörer und Aufnahme. Damit nichts übersteuert, wird um die stärkste Anhebung leiser geregelt. Im Mixer schaltet das Lämpchen EQ sie zum Vergleichen aus und ein.");
+            let info = tr("Passt den Klang an Raum und Anlage an, etwa wenn ein Saal dröhnt oder die Boxen wenig Bass haben. Wirkt nur auf die Lautsprecher, nicht auf Kopfhörer und Aufnahme. Die Lautstärke bleibt dabei ungefähr gleich, Spitzen fängt ein Limiter ab. Im Mixer schaltet das Lämpchen EQ sie zum Vergleichen aus und ein.");
             if switch(ui, tr("Klangregelung"), s.master_eq_on, true, tr("Sechs Bänder für die Lautsprecher"), info).clicked() {
                 out.push(SettingsAction::MasterEqOn(!s.master_eq_on));
             }

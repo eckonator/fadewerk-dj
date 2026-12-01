@@ -103,7 +103,7 @@ view; otherwise in the live view. The choice is remembered.
 - **Sound EQ for the room** (Settings → Audio): six bands from 60 Hz to 15 kHz for the speakers only, to tame a
   booming hall or help small speakers; presets for rooms (booming hall, small speakers, outdoors, speech, quiet
   background) and styles (dance, rock, pop, schlager, classical), plus your own saved under a name. Headphones
-  and recording stay untouched; the level drops by the largest boost so nothing clips. The EQ lamp next to the
+  and recording stay untouched; overall loudness stays about the same, and a limiter after the EQ catches peaks. The EQ lamp next to the
   master fader switches it off and on to compare.
 - Below the crossfader, tabs for **pads**, **headphones**, **curve** (crossfade curve and fade time) and
   **motor**; at most one is open, click it again to close it.
