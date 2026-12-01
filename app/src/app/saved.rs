@@ -353,7 +353,7 @@ impl FadeWerkDjApp {
     }
 
     /// Entwicklerschalter `FW_SAVED`: Ordner „Hochzeiten“ › „2026“ mit einer Playlist aus den Demo-Titeln
-    /// (eine Datei fehlt), dazu ein Set oben (`FW_SAVED=set` öffnet es). Namen passend zur Sprache.
+    /// (eine Datei fehlt), dazu ein Set oben (`FW_SAVED=set` öffnet es, `FW_SAVED=loeschen` fragt, ob es gelöscht werden soll, `loeschen-smart` dasselbe für eine intelligente Kiste). Namen passend zur Sprache.
     pub(super) fn demo_saved(&mut self, tracks: &[PathBuf], folder: bool) {
         let en = i18n::lang() == i18n::Lang::En;
         let (weddings, wedding, party) = if en { ("Weddings", "Smith & Jones", "Summer party") } else { ("Hochzeiten", "Müller & Schmidt", "Sommerfest") };
@@ -373,6 +373,14 @@ impl FadeWerkDjApp {
             self.browser.open_saved(&w, true, None);
         } else if std::env::var_os("FW_SAVED").is_some_and(|v| v == "set") {
             self.browser.open_saved(&p, false, None);
+        } else if std::env::var_os("FW_SAVED").is_some_and(|v| v == "loeschen") {
+            // Rückfrage vor dem Löschen des Sets
+            self.browser.open_saved(&p, false, None);
+            self.browser_action(BrowserAction::SavedDelete(p.clone()), 0.0);
+        } else if std::env::var_os("FW_SAVED").is_some_and(|v| v == "loeschen-smart") {
+            // Rückfrage vor dem Löschen einer intelligenten Kiste
+            let s = self.saved.new_smart(None, if en { "Rock 80s" } else { "Rock 80er" }, Default::default());
+            self.browser_action(BrowserAction::SavedDelete(s), 0.0);
         } else {
             self.browser.open_saved(&l, false, None);
         }
