@@ -439,7 +439,7 @@ fn en(de: &str) -> Option<&'static str> {
         "Ziehen, Mausrad oder Pfeiltasten; Doppelklick = 0 dB" => "Drag, mouse wheel or arrow keys; double-click = 0 dB",
         "„{}“ löschen" => "Delete “{}”",
         "Klangregelung" => "Sound EQ",
-        "Passt den Klang an Raum und Anlage an, etwa wenn ein Saal dröhnt oder die Boxen wenig Bass haben. Wirkt nur auf die Lautsprecher, nicht auf Kopfhörer und Aufnahme. Damit nichts übersteuert, wird um die stärkste Anhebung leiser geregelt. Im Mixer schaltet das Lämpchen EQ sie zum Vergleichen aus und ein." => "Adapts the sound to the room and sound system, e.g. when a hall booms or the speakers lack bass. Affects the speakers only, not headphones or recording. To avoid overload, the level is lowered by the largest boost. In the mixer, the EQ lamp switches it off and on to compare.",
+        "Passt den Klang an Raum und Anlage an, etwa wenn ein Saal dröhnt oder die Boxen wenig Bass haben. Wirkt nur auf die Lautsprecher, nicht auf Kopfhörer und Aufnahme. Die Lautstärke bleibt dabei ungefähr gleich, Spitzen fängt ein Limiter ab. Im Mixer schaltet das Lämpchen EQ sie zum Vergleichen aus und ein." => "Adapts the sound to the room and sound system, e.g. when a hall booms or the speakers lack bass. Affects the speakers only, not headphones or recording. The overall loudness stays about the same; a limiter catches peaks. In the mixer, the EQ lamp switches it off and on to compare.",
         "Sechs Bänder für die Lautsprecher" => "Six bands for the speakers",
         "Klangregelung an" => "Sound EQ on",
         "Klangregelung aus" => "Sound EQ off",

@@ -276,6 +276,8 @@ pub struct Engine {
     test_tone: TestTone,
     limiter: Limiter,
     master_eq: MasterEq,
+    /// Fängt Spitzen ab, die durch Anhebungen der Klangregelung entstehen (nur Lautsprecher, nur wenn sie wirkt).
+    eq_limiter: Limiter,
     mic: Option<HeadReceiver>,
     /// Mikrofon dieses Blocks, verschachtelt L/R.
     mic_buf: Vec<f32>,
@@ -333,6 +335,7 @@ impl Engine {
             test_tone: TestTone::default(),
             limiter: Limiter::new(sample_rate),
             master_eq: MasterEq::new(sample_rate),
+            eq_limiter: Limiter::new(sample_rate),
             mic: None,
             mic_buf: vec![0.0; 2 * CHUNK],
             mic_gain: 1.0,
@@ -482,6 +485,7 @@ impl Engine {
             }
 
             self.master_eq.begin_block(n);
+            self.eq_limiter.set_on(self.master_eq.active());
             // Crossfader gegen Knacksen glätten: höchstens ein voller Weg in 20 ms
             let max_step = 2.0 * n as f32 / (0.02 * rate);
             let xf0 = self.xf;
@@ -512,7 +516,7 @@ impl Engine {
                 // Limiter vor Master-Lautstärke und Aufnahme
                 let mix = self.limiter.process(mix);
                 // Klangregelung nur für die Lautsprecher; Kopfhörer (MST-Anteil) und Aufnahme hören ohne
-                let speakers = self.master_eq.process(mix);
+                let speakers = self.eq_limiter.process(self.master_eq.process(mix));
                 let mut plain = [0.0f32; 2];
                 for c in 0..2 {
                     master[c] = speakers[c] * self.master_volume + tone_master;
