@@ -2774,8 +2774,23 @@ fn list_tools(ui: &mut egui::Ui, ctx: &BrowserCtx<'_>, rows: &[PathBuf], rows_mi
             } else {
                 tr("Fehlende BPM und Tonarten der ausgewählten Titel im Hintergrund ermitteln (Angaben aus den Tags werden übernommen)")
             };
-            if ui.add_enabled(missing > 0, Button::new(tr("Analysieren (BPM, Tonart)"))).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
+            // Wie viele fehlen, steht gleich dabei: sonst wirkt es, als würde nur ein Teil der Liste bearbeitet
+            let label = match missing {
+                0 => tr("Analysieren (BPM, Tonart) · alles bekannt").to_owned(),
+                1 => tr("Analysieren (BPM, Tonart) · 1 fehlt").to_owned(),
+                n => trf("Analysieren (BPM, Tonart) · {} fehlen", &[&n]),
+            };
+            if ui.add_enabled(missing > 0, Button::new(label)).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
                 out.push(BrowserAction::Analyze { paths: paths.to_vec(), force: false });
+            }
+            let tip = if sel_rows.is_empty() {
+                tr("BPM, Tonart und Beatraster aller Titel der Liste neu berechnen, auch wenn sie schon bekannt sind")
+            } else {
+                tr("BPM, Tonart und Beatraster der ausgewählten Titel neu berechnen, auch wenn sie schon bekannt sind")
+            };
+            let label = trf("Alle neu analysieren ({})", &[&n]);
+            if ui.add_enabled(n > 0, Button::new(label)).on_hover_text(tip).clicked() {
+                out.push(BrowserAction::Analyze { paths: paths.to_vec(), force: true });
             }
             let tip = if sel_rows.is_empty() {
                 tr("Tags der Titel in der Liste online ergänzen (erst Übersicht, dann schreiben)")
