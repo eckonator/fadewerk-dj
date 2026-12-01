@@ -375,6 +375,8 @@ fn en(de: &str) -> Option<&'static str> {
         "{} Einträge aus der Kiste entfernt" => "{} entries removed from crate",
         "Ordner löschen?" => "Delete folder?",
         "Kiste löschen?" => "Delete crate?",
+        "Set löschen?" => "Delete set?",
+        "Intelligente Kiste. Ihre Ordner und Filter gehen verloren; die Musikdateien bleiben, wo sie sind." => "Smart crate. Its folders and filters will be lost; the music files stay where they are.",
         "Mit allen {} Kisten darin. Das Löschen lässt sich nicht rückgängig machen; die Musikdateien bleiben, wo sie sind." => "Including all {} crates in it. This can't be undone; the music files stay where they are.",
         "Ohne Namen" => "Untitled",
         "Eigene Plattenkisten: Titel für einen Abend, in Ordnern sortiert" => "Your own crates: tracks for an evening, sorted into folders",

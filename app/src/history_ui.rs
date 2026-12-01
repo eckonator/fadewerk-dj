@@ -24,7 +24,8 @@ pub enum HistoryDialog {
     Delete { date: String, label: String, count: usize },
     /// Rückfrage vor dem Löschen einer gespeicherten Playlist (`folder` = `None`, `count` = Titel) oder eines
     /// Ordners (`folder` = Zahl der Playlists darin).
-    DeleteSaved { id: String, label: String, count: usize, folder: Option<usize> },
+    /// `set` = die Kiste ist ein Set (Titel je Seite A/B), `smart` = intelligente Kiste (Filter statt Titel).
+    DeleteSaved { id: String, label: String, count: usize, folder: Option<usize>, set: bool, smart: bool },
 }
 
 fn window(ctx: &egui::Context, title: &str, id: &str) -> egui::Window<'static> {
@@ -34,6 +35,12 @@ fn window(ctx: &egui::Context, title: &str, id: &str) -> egui::Window<'static> {
         .resizable(false)
         .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
         .frame(Frame::window(&ctx.global_style()).fill(theme::panel()).inner_margin(Margin::same(16)))
+}
+
+/// Tastenzeile rechtsbündig, nur so hoch wie die Tasten (`with_layout` allein nähme die ganze Fensterhöhe ein).
+fn button_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let h = ui.spacing().interact_size.y;
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), h), egui::Layout::right_to_left(egui::Align::Center), add);
 }
 
 /// Hervorgehobene Taste in einer Signalfarbe, wie die Playlist-Tasten über der Titelliste.
@@ -79,7 +86,7 @@ impl HistoryDialog {
                             .color(theme::faint()),
                     );
                     ui.add_space(8.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    button_row(ui, |ui| {
                         let b = accent_button(tr("Importieren"), theme::play());
                         if ui.add_enabled(valid, b).clicked()
                             && let Some(d) = parse_date(date)
@@ -98,7 +105,7 @@ impl HistoryDialog {
                     ui.label(RichText::new(label.as_str()).strong());
                     ui.label(RichText::new(trf("{} Titel. Das Löschen lässt sich nicht rückgängig machen; die Musikdateien bleiben, wo sie sind.", &[&*count])).color(theme::dim()));
                     ui.add_space(10.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    button_row(ui, |ui| {
                         let b = accent_button(tr("Löschen"), theme::cue());
                         if ui.add(b).clicked() {
                             event = Some(DialogEvent::Delete(date.clone()));
@@ -109,18 +116,25 @@ impl HistoryDialog {
                     });
                 });
             }
-            Self::DeleteSaved { id, label, count, folder } => {
-                let title = if folder.is_some() { tr("Ordner löschen?") } else { tr("Kiste löschen?") };
+            Self::DeleteSaved { id, label, count, folder, set, smart } => {
+                let title = if folder.is_some() {
+                    tr("Ordner löschen?")
+                } else if *set {
+                    tr("Set löschen?")
+                } else {
+                    tr("Kiste löschen?")
+                };
                 window(ctx, title, "playlist-loeschen").show(ctx, |ui| {
                     ui.set_width(360.0);
                     ui.label(RichText::new(label.as_str()).strong());
                     let text = match folder {
                         Some(lists) => trf("Mit allen {} Kisten darin. Das Löschen lässt sich nicht rückgängig machen; die Musikdateien bleiben, wo sie sind.", &[&*lists]),
+                        None if *smart => tr("Intelligente Kiste. Ihre Ordner und Filter gehen verloren; die Musikdateien bleiben, wo sie sind.").to_owned(),
                         None => trf("{} Titel. Das Löschen lässt sich nicht rückgängig machen; die Musikdateien bleiben, wo sie sind.", &[&*count]),
                     };
                     ui.label(RichText::new(text).color(theme::dim()));
                     ui.add_space(10.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    button_row(ui, |ui| {
                         let b = accent_button(tr("Löschen"), theme::cue());
                         if ui.add(b).clicked() {
                             event = Some(DialogEvent::DeleteSaved(id.clone()));

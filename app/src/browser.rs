@@ -1023,6 +1023,10 @@ impl Browser {
     }
 
     fn rescan(&mut self) {
+        // Ergebnisse der bisherigen Suche ab sofort verwerfen, nicht erst ab `begin_scan` im nächsten Bild:
+        // dazwischen kamen sonst noch Titel des alten Ordners an, beendeten die Suche scheinbar, und eine
+        // vorgemerkte Ordner-Aktion (etwa „verteilen“ per Rechtsklick) lief mit den falschen Titeln
+        self.scan_token = 0;
         self.tracks.clear();
         self.prefilled = false;
         self.live.clear();
@@ -3853,6 +3857,32 @@ fn fmt_rest(secs: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rechtsklick „verteilen“ auf einen anderen Ordner, während die Suche im alten noch läuft: Titel des alten
+    /// Ordners, die bis zum Start der neuen Suche ankommen, dürfen weder in die Liste noch in die Aktion.
+    #[test]
+    fn late_results_of_the_old_folder_are_dropped() {
+        let base = std::env::temp_dir().join(format!("fw-spaet-{}", std::process::id()));
+        let (pop, rock) = (base.join("Pop"), base.join("Rock"));
+        std::fs::create_dir_all(&pop).unwrap();
+        std::fs::create_dir_all(&rock).unwrap();
+        let mut b = Browser::new(None, std::slice::from_ref(&base), 200.0, &[]);
+        b.open(pop.clone());
+        b.take_pending_scan();
+        b.begin_scan(5);
+        // Rechtsklick auf Rock → „verteilen“: Ordner öffnen, Aktion vormerken
+        b.open(rock.clone());
+        b.queued = Some(FolderOp::Distribute);
+        // Noch vor dem Start der neuen Suche: letztes Ergebnis der alten
+        b.receive_scan(5, vec![pop.join("Britney.mp3")], 1.0, true, false);
+        assert!(b.tracks.is_empty(), "Titel des alten Ordners bleiben draußen");
+        assert!(b.scanning, "die neue Suche gilt als laufend");
+        b.take_pending_scan();
+        b.begin_scan(6);
+        b.receive_scan(6, vec![rock.join("Metallica.mp3")], 1.0, true, false);
+        assert_eq!(b.tracks, vec![rock.join("Metallica.mp3")]);
+        std::fs::remove_dir_all(&base).ok();
+    }
 
     #[test]
     fn folders_saved_twice_show_once() {

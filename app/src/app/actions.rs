@@ -726,16 +726,18 @@ impl FadeWerkDjApp {
                 let label = self.saved.name(&id).unwrap_or_default().to_owned();
                 let folder = self.saved.folder(&id).map(|_| self.saved.lists_in(&id).len());
                 let count = self.saved.list(&id).map_or(0, |l| l.entries.len());
-                // Leere Playlist oder leerer Ordner: ohne Rückfrage
+                let set = self.saved.list(&id).is_some_and(|l| l.set);
+                let smart = self.saved.list(&id).is_some_and(|l| l.smart.is_some());
+                // Leere Playlist oder leerer Ordner: ohne Rückfrage (intelligente Kisten haben keine Titel, fragen aber)
                 let empty = match folder {
                     Some(_) => self.saved.children(Some(&id)).is_empty(),
-                    None => count == 0,
+                    None => count == 0 && !smart,
                 };
                 if empty {
                     self.saved.delete(&id);
                     self.notify(trf("„{}“ gelöscht", &[&label]), now);
                 } else {
-                    self.history_dialog = Some(HistoryDialog::DeleteSaved { id, label, count, folder });
+                    self.history_dialog = Some(HistoryDialog::DeleteSaved { id, label, count, folder, set, smart });
                 }
             }
             BrowserAction::SavedMove { id, folder, before } => {
