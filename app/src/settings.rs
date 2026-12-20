@@ -130,6 +130,10 @@ pub struct Settings {
     lite_ui: bool,
     /// Grafik über OpenGL statt wgpu (für Rechner, auf denen wgpu nicht zuverlässig startet).
     pub opengl: bool,
+    /// Weil wgpu nur in Software zeichnete, wurde schon einmal von selbst auf OpenGL umgestellt (`FadeWerkDjApp::new`).
+    /// Danach nicht noch einmal, auch wenn OpenGL wieder ausgeschaltet wird; startet OpenGL dann nicht oder zeichnet es
+    /// ebenfalls nur in Software, geht es zurück zu wgpu (`main.rs`).
+    pub opengl_auto: bool,
     /// Zoom der ganzen Oberfläche (⌘/Strg + Plus/Minus), 1 = normal.
     pub ui_zoom: f32,
     /// Auf einem zu kleinen Bildschirm wurde der Zoom schon einmal passend gesetzt (danach nicht mehr ungefragt).
@@ -238,6 +242,7 @@ impl Default for Settings {
             lite: crate::theme::Lite::NONE,
             lite_ui: false,
             opengl: false,
+            opengl_auto: false,
             ui_zoom: 1.0,
             zoom_fitted: false,
             fullscreen_hinted: false,

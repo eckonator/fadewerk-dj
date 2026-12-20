@@ -86,6 +86,16 @@ fn main() -> eframe::Result {
         settings.opengl = true;
         settings.save();
     }
+    // Von selbst auf OpenGL umgestellt (wgpu zeichnete nur in Software), und der Start mit OpenGL stürzte ab: zurück zu wgpu
+    if settings.opengl
+        && settings.opengl_auto
+        && std::env::var_os("FW_RENDERER").is_none()
+        && diagnose::unfinished_graphics_start().is_some_and(|r| r == "glow")
+    {
+        log::warn!("Der letzte Start mit OpenGL kam nicht bis zum ersten Bild, nehme wieder wgpu");
+        settings.opengl = false;
+        settings.save();
+    }
     let renderer = match std::env::var("FW_RENDERER").as_deref() {
         Ok("glow" | "opengl") => eframe::Renderer::Glow,
         Ok("wgpu") => eframe::Renderer::Wgpu,
@@ -112,6 +122,20 @@ fn main() -> eframe::Result {
             settings.save();
         }
         result = run_with_fallback(eframe::Renderer::Glow, &settings, &start_dir, &app_created);
+    }
+    // Ebenso, wenn OpenGL nach dem selbsttätigen Umstellen gar nicht erst startet (Windows ohne OpenGL-Treiber)
+    if let Err(e) = &result
+        && renderer == eframe::Renderer::Glow
+        && settings.opengl_auto
+        && !app_created.get()
+        && std::env::var_os("FW_RENDERER").is_none()
+    {
+        log::error!("OpenGL nicht verfügbar ({e}), nehme wieder wgpu");
+        settings.opengl = false;
+        if !isolated {
+            settings.save();
+        }
+        result = run_with_fallback(eframe::Renderer::Wgpu, &settings, &start_dir, &app_created);
     }
     if let Err(e) = &result {
         log::error!("Programm beendet mit Fehler: {e}");

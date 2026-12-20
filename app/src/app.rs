@@ -474,6 +474,11 @@ pub struct FadeWerkDjApp {
     repaint_ctx: egui::Context,
 }
 
+/// OpenGL ohne Grafiktreiber: Windows' eigenes OpenGL 1.1, Mesa in Software, Apples Software-Renderer.
+fn is_software_gl(renderer: &str) -> bool {
+    ["GDI Generic", "Software", "llvmpipe", "softpipe", "Basic Render"].iter().any(|s| renderer.contains(s))
+}
+
 impl FadeWerkDjApp {
     pub fn new(cc: &eframe::CreationContext<'_>, mut settings: Settings, start_dir: Option<PathBuf>) -> Self {
         i18n::set_lang(settings.language);
@@ -501,6 +506,13 @@ impl FadeWerkDjApp {
                 settings.platters = false;
                 theme::set_lite(settings.lite);
                 lean_for_software_gl = true;
+            }
+            // Von selbst auf OpenGL umgestellt (wgpu zeichnete nur in Software), aber auch OpenGL hat keinen
+            // Grafiktreiber (Windows: „GDI Generic“): beim nächsten Start wieder wgpu, das ist dann nicht schlechter
+            if settings.opengl_auto && std::env::args().any(|a| a == crate::self_update::AFTER_OPENGL_FLAG) && is_software_gl(&renderer) {
+                log::warn!("Auch OpenGL zeichnet nur in Software, ab dem nächsten Start wieder wgpu");
+                settings.opengl = false;
+                settings.save();
             }
         }
         crate::fonts::install(&cc.egui_ctx);
@@ -665,13 +677,20 @@ impl FadeWerkDjApp {
             Some(true) if app.persist => app.update.rx = Some(crate::update::check_in_background(cc.egui_ctx.clone())),
             _ => {}
         }
-        // Linux: Findet wgpu nur einen Software-Renderer (llvmpipe, etwa ältere Intel-Grafik ohne Vulkan), ist
-        // OpenGL über den echten Treiber meist viel schneller (Netbook mit GMA 950: ~150 % statt ~100 % CPU).
-        // Einmalig umstellen und neu starten. Nicht unter Windows: dort ist der Software-Renderer (WARP in VMs,
-        // Remote Desktop) oft noch besser als OpenGL ohne Treiber. Nicht bei FW_RENDERER (bewusst gewählt).
-        if cfg!(target_os = "linux") && software_wgpu && app.persist && std::env::var_os("FW_RENDERER").is_none() {
+        // Findet wgpu nur einen Software-Renderer, ist OpenGL über den echten Treiber meist viel schneller. Linux:
+        // llvmpipe, etwa ältere Intel-Grafik ohne Vulkan (Netbook mit GMA 950: ~150 % statt ~100 % CPU). Windows: WARP
+        // („Microsoft Basic Render Driver“) auf Grafik ohne DirectX 12, etwa Intel HD 4000 (Core i3-3217U), deren
+        // Treiber OpenGL 4 kann. Einmalig umstellen und neu starten. Hat OpenGL keinen Treiber (VM, Remote Desktop),
+        // geht es zurück zu wgpu (oben und in `main.rs`). Nicht bei FW_RENDERER (bewusst gewählt).
+        if cfg!(any(target_os = "linux", windows))
+            && software_wgpu
+            && !app.settings.opengl_auto
+            && app.persist
+            && std::env::var_os("FW_RENDERER").is_none()
+        {
             log::warn!("wgpu zeichnet nur in Software, stelle auf OpenGL um und starte neu");
             app.settings.opengl = true;
+            app.settings.opengl_auto = true;
             app.save_settings();
             match crate::self_update::restart_after_exit(crate::self_update::AFTER_OPENGL_FLAG) {
                 Ok(()) => {
@@ -681,7 +700,7 @@ impl FadeWerkDjApp {
                 Err(e) => log::warn!("Neustart für OpenGL nicht möglich: {e}"),
             }
         }
-        if std::env::args().any(|a| a == crate::self_update::AFTER_OPENGL_FLAG) {
+        if app.settings.opengl && std::env::args().any(|a| a == crate::self_update::AFTER_OPENGL_FLAG) {
             app.notice = Some((tr("Die Grafik zeichnete nur in Software. FadeWerk DJ nutzt jetzt OpenGL (abschaltbar unter Einstellungen → Leistung).").to_owned(), 0.0));
         }
         if lean_for_software_gl {
