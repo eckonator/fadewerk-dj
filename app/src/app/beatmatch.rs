@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Beat-genauer Auto-Fade (Bauplan `.claude/plans/beatmatch-fade.md`): Haben beide Titel ein Beatraster, liegen
+//! Beat-genauer Auto-Fade: Haben beide Titel ein Beatraster, liegen
 //! ihre Tempi höchstens 6 % auseinander und ist AUTO SYNC an, dann
 //! - beginnt der Übergang an einer Phrasengrenze des alten Titels (8 oder 4 Takte, sonst am Taktbeginn),
 //! - steigt der neue Titel ohne Motor-Anlauf so ein, dass seine Takte auf denen des alten liegen,

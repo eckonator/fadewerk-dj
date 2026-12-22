@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! DJ-Controller über MIDI: Eingänge öffnen, Nachrichten zerlegen, Zuordnungen (gelernt oder aus einem Profil)
 //! und Soft-Takeover für Fader und Drehregler. Ausgeführt wird in `app/controller.rs` über dieselben Aktionen wie
-//! mit der Maus. Bauplan: `.claude/plans/midi-controller.md`.
+//! mit der Maus.
 //!
 //! midir meldet nicht, wenn ein Gerät kommt oder geht; [`Midi::scan`] vergleicht darum alle 2 s die Portliste.
 
