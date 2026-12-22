@@ -75,8 +75,13 @@ fn check() -> Result<Option<NewVersion>, CheckError> {
         return Err(CheckError::ClockWrong);
     }
     let mut cmd = Command::new("curl");
-    cmd.args(["-fsSL", "--max-time", "8", "-H", "Accept: application/vnd.github+json", "-A", "FadeWerk-DJ-Updatepruefung"])
-        .arg(&url);
+    // Großzügige Frist und Wiederholungen: Auf einem verstopften WLAN (altes MacBook unter Linux, andere Programme
+    // luden gerade Updates, Ping 4 s) scheiterte die Prüfung mit 8 s jedes Mal. Sie läuft ohnehin im Hintergrund.
+    cmd.args(["-fsSL", "--max-time", "45", "--retry", "3", "-H", "Accept: application/vnd.github+json", "-A", "FadeWerk-DJ-Updatepruefung"]);
+    // Komprimiert ist die Antwort deutlich kleiner; das curl von Windows kann das nicht (ohne zlib)
+    #[cfg(not(windows))]
+    cmd.arg("--compressed");
+    cmd.arg(&url);
     #[cfg(windows)]
     {
         // kein Konsolenfenster aufblitzen lassen

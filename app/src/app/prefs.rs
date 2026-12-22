@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// Wartezeit bis zum nächsten Versuch, wenn die automatische Update-Prüfung GitHub nicht erreicht.
+const UPDATE_RETRY_SECS: f64 = 300.0;
+
 impl FadeWerkDjApp {
     pub(super) fn settings_action(&mut self, a: SettingsAction, ctx: &egui::Context, now: f64) {
         match a {
@@ -455,7 +458,24 @@ impl FadeWerkDjApp {
                     self.notice = Some((text, now + 20.0));
                 }
                 Err(_) if manual => self.notify(tr("GitHub ist nicht erreichbar, bitte später noch einmal versuchen."), now),
+                // Automatische Prüfung: still in 5 Minuten noch einmal (WLAN kurz weg oder verstopft)
+                Err(crate::update::CheckError::Offline) => {
+                    log::info!("Update-Prüfung: neuer Versuch in {UPDATE_RETRY_SECS} s");
+                    self.update.retry_at = Some(now + UPDATE_RETRY_SECS);
+                }
                 _ => {}
+            }
+        }
+        if let Some(at) = self.update.retry_at {
+            if self.settings.update_check != Some(true) {
+                self.update.retry_at = None;
+            } else if now >= at {
+                self.update.retry_at = None;
+                if self.update.rx.is_none() && self.update.installing.is_none() {
+                    self.update.rx = Some(crate::update::check_in_background(ctx.clone()));
+                }
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(at - now));
             }
         }
         if let Some(rx) = &self.update.installing {

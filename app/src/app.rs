@@ -255,6 +255,8 @@ struct UpdateState {
     new_version: Option<crate::update::NewVersion>,
     /// Beim ersten Start fragen, ob geprüft werden soll.
     ask: bool,
+    /// Die automatische Prüfung scheiterte (GitHub nicht erreichbar): ab dieser Zeit erneut versuchen.
+    retry_at: Option<f64>,
 }
 
 /// Ruhezustand verhindern, solange ein Player oder das Vorhören spielt.
